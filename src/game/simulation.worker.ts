@@ -1,9 +1,10 @@
 import { Engine } from './engine'
-import type { Config, Order } from './model'
+import { runBuiltin } from '../ai/builtin'
+import { TICKS_PER_SECOND, TICK_MS, type Config, type Order } from './model'
 import type { sandbox } from '../ai/sandbox'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
 
-type Request =
+export type SimulationRequest =
   | { type: 'start'; config: Config }
   | { type: 'order'; order: Order }
   | { type: 'speed'; speed: number }
@@ -20,10 +21,10 @@ function fail(p: number, err: unknown) {
 }
 function tick() {
   const st = engine.state
-  if (st.tick % 10 === 0)
+  if (st.tick % TICKS_PER_SECOND === 0)
     engine.config.slots.forEach((slot, p) => {
       if ((!engine.config.watch && p === 0) || !st.players[p].alive) return
-      if (slot.style !== 'custom') engine.bot(p)
+      if (slot.style !== 'custom') runBuiltin(engine, p)
       else {
         try {
           bots.get(p)?.step(engine, p)
@@ -43,10 +44,10 @@ function schedule() {
       self.postMessage(engine.state)
       schedule()
     },
-    100 / Math.min(speed, 2),
+    TICK_MS / Math.min(speed, 2),
   )
 }
-self.onmessage = async ({ data }: MessageEvent<Request>) => {
+self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
   if (data.type === 'start') {
     engine = new Engine(data.config)
     const config = data.config

@@ -76,3 +76,19 @@ test('the centre can reach every corner at both extra-wide and close zoom', () =
   assert.equal(v.zoom, v.fit)
   assert.deepEqual(v.center, { x: W / 2, y: H / 2 })
 })
+
+test('sidebar resizes keep manual zoom and camera focus, including an in-progress camera move', () => {
+  const view = new Viewport()
+  view.resize(1050, 834)
+  const base = { x: 40.5, y: 23.5 }
+  view.focus(base, 2)
+  for (let i = 0; i < 10; i++) {
+    view.step(1 / 60)
+    view.resize(1050 + (i + 1) * 39, 834)
+  }
+  for (let i = 0; i < 70; i++) view.step(1 / 60)
+  assert.deepEqual(view.screen(base), { x: 720, y: 417 })
+  view.resize(1050, 834)
+  assert.deepEqual(view.center, base)
+  assert.equal(view.zoom, 2)
+})

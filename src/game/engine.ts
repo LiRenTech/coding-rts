@@ -1,5 +1,7 @@
 import { angularDelta, turn, rotatingTop } from './angles'
-import { generate, Paths, neighbors } from './map'
+import { Paths, neighbors } from './pathfinding'
+import { createEntity, createScenario } from './scenario'
+import { defs, building, production, type Kind } from './catalog'
 import {
   H,
   W,
@@ -7,19 +9,16 @@ import {
   cell,
   inside,
   distance,
-  clamp,
-  defs,
-  building,
-  stat,
   canEnter,
-  production,
   placement,
   CAP,
+  TICKS_PER_SECOND,
+  QUEUE_LIMIT,
   type Point,
   type State,
   type Config,
   type Entity,
-  type Kind,
+  type Effect,
   type Order,
   type Terrain,
 } from './model'
@@ -37,48 +36,38 @@ export class Engine {
   readonly map: Terrain
   readonly state: State
   private paths: Paths
-  private serial = 0
+  private serial: number
+  private effectId = 0
   private tasks = new Map<number, Task>()
   private noticeUntil = 0
   constructor(readonly config: Config) {
-    this.map = generate(config.seed, config.slots.length)
-    this.paths = new Paths(this.map)
-    this.state = {
-      tick: 0,
-      entities: [],
-      fx: [],
-      winner: null,
-      notice: '',
-      players: config.slots.map(() => ({ gold: 480, kills: 0, alive: true })),
-    }
-    this.map.starts.forEach(({ x, y }, p) => {
-      const sign = x < W / 2 ? 1 : -1,
-        side = y < H / 2 ? 1 : -1
-      this.add(p, 'hq', { x, y })
-      this.add(p, 'factory', { x: x + 3.7 * sign, y: y + 0.25 * side })
-      this.add(p, 'mine', { x: x - 3.45 * sign, y: y + 1 * side })
-      for (const dx of [-1.5, 0.5, 2.5])
-        this.add(p, 'tank', { x: x + dx * sign, y: y + (3.2 - Math.abs(dx) * 0.14) })
-    })
+    const { map, state } = createScenario(config.seed, config.slots.length)
+    this.map = map
+    this.state = state
+    this.paths = new Paths(map)
+    this.serial = state.entities.length
+    for (const e of state.entities) this.tasks.set(e.id, { reload: 0 })
   }
   private add(p: number, kind: Kind, pos: Point) {
-    const e: Entity = {
-      id: ++this.serial,
-      p,
-      kind,
-      ...point(pos),
-      hp: defs[kind][2],
-      angle: pos.x < W / 2 ? 0 : Math.PI,
-      aim: building(kind) ? -Math.PI / 2 : pos.x < W / 2 ? 0 : Math.PI,
-      queue: [],
-      work: 0,
-    }
+    const e = createEntity(++this.serial, p, kind, pos)
     this.tasks.set(e.id, { reload: 0 })
     this.state.entities.push(e)
-    if (this.state.tick > 0) this.state.fx.push({ type: 'spawn', p, tick: this.state.tick, ...point(e) })
     return e
   }
-  private foes(p: number, q: number) {
+  private effect(type: Effect['type'], e: Entity, target?: Entity) {
+    this.state.fx.push({
+      id: ++this.effectId,
+      type,
+      p: e.p,
+      tick: this.state.tick,
+      ...point(e),
+      to: target && point(target),
+    })
+  }
+  hasDestination(id: number) {
+    return this.tasks.get(id)?.dest !== undefined
+  }
+  isEnemy(p: number, q: number) {
     return this.config.slots[p].team !== this.config.slots[q].team
   }
   private byId(id: number) {
@@ -99,21 +88,21 @@ export class Engine {
       const pos = cell(idx(cmd.x, cmd.y))
       const err = placement(this.map, st, p, cmd.kind, pos)
       if (err) return this.warn(p, err)
-      player.gold -= defs[cmd.kind][1]
-      this.add(p, cmd.kind, pos)
+      player.gold -= defs[cmd.kind].cost
+      this.effect('construction', this.add(p, cmd.kind, pos))
       return
     }
     if (cmd.type === 'train') {
       const fac = this.byId(cmd.id)
       if (!fac || fac.p !== p || !production[fac.kind]?.includes(cmd.kind)) return
-      if (player.gold < defs[cmd.kind][1]) return this.warn(p, '金币不足')
-      if (fac.queue.length >= 5) return this.warn(p, '生产队列已满')
+      if (player.gold < defs[cmd.kind].cost) return this.warn(p, '金币不足')
+      if (fac.queue.length >= QUEUE_LIMIT) return this.warn(p, '生产队列已满')
       if (
         st.entities.reduce((n, e) => n + (e.p === p ? (building(e.kind) ? e.queue.length : 1) : 0), 0) >=
         CAP
       )
         return this.warn(p, '已达到单位上限')
-      player.gold -= defs[cmd.kind][1]
+      player.gold -= defs[cmd.kind].cost
       fac.queue.push(cmd.kind)
       return
     }
@@ -130,7 +119,7 @@ export class Engine {
       let pos: Point
       if (cmd.type === 'attack') {
         const target = this.byId(cmd.target)
-        if (!target || !this.foes(p, target.p) || !this.validTarget(e, target)) return
+        if (!target || !this.isEnemy(p, target.p) || !this.validTarget(e, target)) return
         pos = target
       } else {
         if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) || !inside(cmd.x, cmd.y)) return
@@ -139,23 +128,25 @@ export class Engine {
           y: cmd.y + (Math.floor(k / size) - (size - 1) / 2) * 1.35,
         }
       }
-      const dest = this.paths.destination(defs[e.kind][8], e, pos)
+      const dest = this.paths.destination(defs[e.kind].layer, e, pos)
       const target = cmd.type === 'attack' ? cmd.target : undefined
       if (dest !== task.dest || target !== task.target || task.moving !== (cmd.type === 'move'))
         this.tasks.set(e.id, { dest, target, moving: cmd.type === 'move', reload: task.reload })
     })
   }
   private validTarget(e: Entity, other: Entity) {
-    const a = defs[e.kind][9],
-      b = defs[other.kind][8]
+    const a = defs[e.kind].target,
+      b = defs[other.kind].layer
     return a === 'all' || (a === 'surface' && b !== 'air') || a === b
   }
   private produce(e: Entity) {
     const kind = e.queue[0]
-    if (!kind || ++e.work < defs[kind][7] * 10) return
-    const layer = defs[kind][8],
+    if (!kind || ++e.work < defs[kind].seconds * TICKS_PER_SECOND) return
+    const layer = defs[kind].layer,
       start = idx(e.x, e.y)
     const options = neighbors(start)
+      // A ship leaving a port cannot jump a strip of land into a separate pond.
+      .filter((i) => layer !== 'sea' || canEnter(layer, this.map.tiles[i]))
       .flatMap((i) => neighbors(i))
       .filter((i) => canEnter(layer, this.map.tiles[i]))
     let chosen = cell(start),
@@ -171,17 +162,17 @@ export class Engine {
         chosen = pos
       }
     }
-    this.add(e.p, kind, chosen)
+    this.effect('ready', this.add(e.p, kind, chosen))
     e.work = 0
     e.queue.shift()
   }
   private move(e: Entity, t: Task) {
     if (t.dest === undefined) return
-    const { speed, layer } = stat(e.kind)
+    const { speed, layer } = defs[e.kind]
     if (!t.next) t.next = this.paths.next(layer, e, t.dest)
     const goal = t.next,
       d = distance(goal, e),
-      v = speed * 0.1
+      v = speed * (1 / TICKS_PER_SECOND)
     if (d > 0.01) {
       const bearing = Math.atan2(goal.y - e.y, goal.x - e.x)
       const rate = layer === 'air' ? 0.5 : layer === 'sea' ? 0.22 : e.kind === 'heavy' ? 0.27 : 0.36
@@ -207,7 +198,7 @@ export class Engine {
   private act(e: Entity) {
     const st = this.state,
       t = this.tasks.get(e.id)!,
-      s = stat(e.kind)
+      s = defs[e.kind]
     if (t.reload > 0) t.reload--
     let explicit = t.target ? this.byId(t.target) : undefined
     if (t.target && !explicit) t.target = undefined
@@ -225,13 +216,14 @@ export class Engine {
       for (const u of st.entities) {
         if (
           u.hp <= 0 ||
-          !this.foes(e.p, u.p) ||
+          !this.isEnemy(e.p, u.p) ||
           Math.abs(e.x - u.x) > s.range + 1.25 ||
           !this.validTarget(e, u) ||
           !inRange(u)
         )
           continue
-        const priority = distance(e, u) + (defs[u.kind][5] === 0 ? 2 : 0) - (t.focus === u.id ? 0.5 : 0)
+        const priority =
+          distance(e, u) + (defs[u.kind].damage === 0 ? 2 : 0) - (t.focus === u.id ? 0.5 : 0)
         if (priority < score) {
           score = priority
           target = u
@@ -250,17 +242,17 @@ export class Engine {
     t.reload = s.cooldown
     target.hp -= s.damage
     if (target.hp <= 0) st.players[e.p].kills++
-    st.fx.push({ type: 'shot', p: e.p, tick: st.tick, ...point(e), to: point(target) })
+    this.effect('shot', e, target)
   }
   private separate() {
     // Local separation avoids stacking when a squad funnels over a bridge.
     const units = this.state.entities.filter((u) => !building(u.kind))
     for (let i = 0; i < units.length; i++) {
       const a = units[i],
-        layer = defs[a.kind][8]
+        layer = defs[a.kind].layer
       for (let k = 0; k < i; k++) {
         const b = units[k]
-        if (Math.abs(a.x - b.x) > 1.05 || Math.abs(a.y - b.y) > 1.05 || defs[b.kind][8] !== layer)
+        if (Math.abs(a.x - b.x) > 1.05 || Math.abs(a.y - b.y) > 1.05 || defs[b.kind].layer !== layer)
           continue
         const d = distance(a, b)
         if (d >= 1.05) continue
@@ -288,86 +280,19 @@ export class Engine {
     st.fx = st.fx.filter((f) => st.tick - f.tick < (f.type === 'shot' ? 4 : 6))
     for (const e of [...st.entities]) {
       if (e.hp <= 0) continue
-      if (st.tick % 10 === 0) st.players[e.p].gold += e.kind === 'mine' ? 10 : e.kind === 'hq' ? 9 : 0
+      if (st.tick % TICKS_PER_SECOND === 0) st.players[e.p].gold += defs[e.kind].income
       if (e.queue.length) this.produce(e)
-      if (defs[e.kind][5] > 0) this.act(e)
+      if (defs[e.kind].damage > 0) this.act(e)
     }
     this.separate()
     for (const e of st.entities) if (e.hp <= 0 && e.kind === 'hq') st.players[e.p].alive = false
     st.entities = st.entities.filter((e) => {
       if (e.hp > 0 && st.players[e.p].alive) return true
       this.tasks.delete(e.id)
-      st.fx.push({ type: 'boom', p: e.p, tick: st.tick, ...point(e) })
+      this.effect('boom', e)
       return false
     })
     const teams = new Set(st.players.flatMap((pl, p) => (pl.alive ? [this.config.slots[p].team] : [])))
     if (teams.size <= 1) st.winner = [...teams][0] ?? -1
-  }
-  bot(p: number) {
-    const st = this.state,
-      slot = this.config.slots[p],
-      style = slot.style
-    const own = st.entities.filter((e) => e.p === p),
-      home = own.find((e) => e.kind === 'hq')
-    if (!home || style === 'custom') return
-    const army = own.filter((e) => !building(e.kind)),
-      fac = own.find((e) => e.kind === 'factory')
-    const enemies = st.entities.filter((e) => this.foes(p, e.p))
-    const hqs = enemies
-      .filter((e) => e.kind === 'hq')
-      .sort((a, b) => distance(a, home) - distance(b, home))
-    const target = hqs[0]
-    if (!target) return
-    const gold = () => st.players[p].gold
-    const build = (kind: Kind) => {
-      if (gold() < defs[kind][1]) return
-      for (let radius = 4; radius < 10; radius++)
-        for (let i = 0; i < 16; i++) {
-          const angle = (i * Math.PI) / 8 + Math.atan2(target.y - home.y, target.x - home.x)
-          const pos = cell(
-            idx(
-              clamp(home.x + Math.cos(angle) * radius, 0, W - 1),
-              clamp(home.y + Math.sin(angle) * radius, 0, H - 1),
-            ),
-          )
-          if (!placement(this.map, st, p, kind, pos)) {
-            this.order(p, { type: 'build', kind, ...pos })
-            return
-          }
-        }
-    }
-    const air = own.find((e) => e.kind === 'airfield')
-    const threatenedByAir = enemies.some((e) => defs[e.kind][8] === 'air' && distance(e, home) < 16)
-    const needAA = threatenedByAir && !air && !own.some((e) => e.kind === 'aa')
-    const saveForAir = !air && st.tick >= (style === 'rush' ? 510 : 370) && army.length >= 4
-    const expand =
-      own.filter((e) => e.kind === 'mine').length < 2 &&
-      st.tick > (style === 'rush' ? 340 : 180) &&
-      army.length >= 3
-    if (!fac && !air) build('factory')
-    else if (needAA) build('aa')
-    else if (!air && (style === 'air' || saveForAir) && gold() >= 480) build('airfield')
-    else if (expand) build('mine')
-    else if (!saveForAir && !own.some((e) => e.kind === 'turret') && st.tick > 240 && gold() > 340)
-      build('turret')
-    if (air && !air.queue.length && !expand)
-      this.order(p, {
-        type: 'train',
-        id: air.id,
-        kind: style === 'air' && st.tick % 30 === 0 ? 'bomber' : 'heli',
-      })
-    if (fac && !fac.queue.length && !needAA && !saveForAir && !expand) {
-      const kind = style === 'heavy' || (style === 'balanced' && st.tick % 30 === 0) ? 'heavy' : 'tank'
-      if (!air || gold() > 240) this.order(p, { type: 'train', id: fac.id, kind })
-    }
-    const threat = enemies.find((e) => !building(e.kind) && distance(e, home) < 7)
-    const wave = style === 'rush' ? 4 : style === 'heavy' ? 6 : 5
-    const idle = army.filter((e) => this.tasks.get(e.id)?.dest === undefined)
-    if (threat) {
-      const defenders = army.filter((e) => distance(e, home) < 12)
-      this.order(p, { type: 'advance', ids: defenders.map((e) => e.id), ...point(threat) })
-    } else if (idle.length >= wave || st.tick > 250 || army.some((e) => distance(e, home) > 10)) {
-      this.order(p, { type: 'attack', ids: idle.map((e) => e.id), target: target.id })
-    }
   }
 }

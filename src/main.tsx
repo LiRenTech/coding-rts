@@ -1,5 +1,4 @@
-import { gameAudio } from './audio'
-import { lazy, Suspense, useState, useEffect, useRef, useMemo, type ReactNode } from 'react'
+import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   BookOpen,
@@ -7,252 +6,92 @@ import {
   VolumeX,
   Maximize,
   Minimize,
-  X,
   Play,
   Pause,
   StepForward,
   Timer,
   Eye,
-  Trophy,
-  RotateCcw,
 } from 'lucide-react'
 import '@fontsource/rajdhani/latin-700.css'
 import './style.css'
+import { gameAudio } from './audio'
+import { building, type Kind } from './game/catalog'
+import { placement, cell, idx, TICKS_PER_SECOND, type Order } from './game/model'
 import { Battlefield, type Camera } from './ui/Battlefield'
-import { Setup, defaults, Select } from './ui/Setup'
+import { Setup } from './ui/Setup'
 import { Match } from './ui/Match'
-import { Engine } from './game/engine'
-import {
-  building,
-  teams,
-  placement,
-  cell,
-  idx,
-  type State,
-  type Config,
-  type Kind,
-  type Order,
-} from './game/model'
-const Editor = lazy(() => import('./ui/Editor'))
-const storage = 'coding-rts.settings.v1'
-const savedScript = (p: number) => {
-  try {
-    return localStorage.getItem(storage + '.script.' + p)
-  } catch {
-    return null
-  }
+import { Guide, ScriptDialog, LeaveDialog, ResultDialog, FailureDialog } from './ui/Dialogs'
+import { useSettings } from './ui/settings'
+import { useSimulation } from './ui/useSimulation'
+
+function formatTime(tick: number) {
+  const seconds = Math.floor(tick / TICKS_PER_SECOND)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60)
 }
-function load() {
-  try {
-    const v = JSON.parse(localStorage.getItem(storage) ?? 'null')
-    if (v && v.slots?.length >= 2 && v.slots.length <= 8 && Number.isInteger(v.seed)) return v as Config
-  } catch {
-    /* private mode */
-  }
-  return defaults()
-}
-function Modal({
-  children,
-  close,
-  large,
-}: {
-  children: ReactNode
-  close?: () => void
-  large?: boolean
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    ref.current!.showModal()
-  }, [])
-  return (
-    <dialog
-      ref={ref}
-      className={large ? 'wide' : ''}
-      onCancel={(e) => {
-        e.preventDefault()
-        close?.()
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close?.()
-      }}
-    >
-      <div>{children}</div>
-    </dialog>
-  )
-}
-function Guide({ close }: { close: () => void }) {
-  return (
-    <Modal close={close}>
-      <div className="dialog-title">
-        <BookOpen />
-        操作指南
-        <button className="icon" onClick={close} title="关闭">
-          <X />
-        </button>
-      </div>
-      <article>
-        <h3>赢得对局</h3>
-        <p>摧毁所有其他阵营的大本营。相同阵营互为盟友，资源独立。自己的大本营被摧毁后可以继续观战。</p>
-        <h3>指挥部队</h3>
-        <p>
-          手动参战时你是 P1。左键单选、拖动框选、Shift 加选，右键移动或指定敌人，Shift +
-          右键边走边打。单位停下后自动攻击。按 Q 全选部队，Esc 取消选择或建造。触屏可先点选再点目的地。
-        </p>
-        <h3>建造与生产</h3>
-        <p>
-          大本营每秒提供 9 金币，每座金矿提供 10 金币，最多 3
-          座。点击侧栏建筑后在基地周围的平地放置，海军工厂需放在水上。选中己方工厂以生产单位，每座最多排队
-          5 个。桥面通车，桥下通船，高山禁止通行。
-        </p>
-        <h3>镜头与时间</h3>
-        <p>
-          滚轮围绕指针缩放，远景自动切换为阵营图标。Home 居中显示全图，还可以继续缩小。 用
-          WASD、方向键或中键拖动平移，最远可将地图一角移到视野中心。观战时或在地图外的黑色区域也可用左键拖动。
-          空格暂停或继续，暂停后可单步推进 0.1 秒。
-        </p>
-        <h3>自编 AI</h3>
-        <p>
-          对局设置中点击“编写 AI 脚本”，为指定玩家保存 JavaScript
-          策略。每秒执行一次，脚本若报错或超时会停止，并在玩家列表显示原因。
-        </p>
-      </article>
-      <footer>
-        <button className="primary" onClick={close}>
-          知道了
-        </button>
-      </footer>
-    </Modal>
-  )
-}
-const format = (n: number) => String(Math.floor(n)).padStart(2, '0')
+
 function App() {
-  const [config, setConfig] = useState<Config>(load)
-  function change(updated: Config) {
-    const slots = updated.slots.map((slot, p) => {
-      if (p < config.slots.length) return slot
-      return { ...slot, code: savedScript(p) ?? slot.code }
-    })
-    setConfig({ ...updated, slots })
-  }
-  const initial = useMemo(() => new Engine(config), [config.seed, config.slots.length])
-  const [snapshot, update] = useState<State | null>(null)
-  const [speed, setSpeed] = useState(1),
-    [paused, pause] = useState(false)
-  const [selected, select] = useState<number[]>([]),
+  const { config, change } = useSettings()
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [selected, setSelected] = useState<number[]>([]),
     [build, place] = useState<Kind>()
   const [editor, edit] = useState<number>(),
     [guide, help] = useState(false),
     [leave, confirmLeave] = useState(false)
   const [audio, mute] = useState(true),
     [full, fullscreen] = useState(false)
-  const [failure, setFailure] = useState('')
-  const cam = useRef<Camera>(null),
-    worker = useRef<Worker | null>(null)
-  const live = snapshot !== null,
-    state = snapshot ?? initial.state,
-    finished = state.winner !== null
-  const units = state.entities.filter((e) => selected.includes(e.id))
-  const effective = paused || guide || leave || finished ? 0 : speed
-  useEffect(() => {
-    try {
-      localStorage.setItem(storage, JSON.stringify(config))
-      config.slots.forEach((slot, p) => localStorage.setItem(storage + '.script.' + p, slot.code))
-    } catch {
-      /* session only */
-    }
-  }, [config])
+  const cam = useRef<Camera>(null)
+  const simulation = useSimulation(config, guide || leave)
+  const { map, state, live, finished, paused, speed, failure } = simulation
+  const selection = new Set(selected)
+  const units = state.entities.filter((e) => selection.has(e.id))
+  const elapsed = formatTime(state.tick)
+
   useEffect(() => {
     const sync = () => fullscreen(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', sync)
-    return () => {
-      document.removeEventListener('fullscreenchange', sync)
-      worker.current?.terminate()
-      gameAudio.stop()
-    }
+    return () => document.removeEventListener('fullscreenchange', sync)
   }, [])
-  useEffect(() => {
-    worker.current?.postMessage({ type: 'speed', speed: effective })
-  }, [effective, live])
-  function start() {
-    document.querySelector('.app')?.scrollTo(0, 0)
-    worker.current?.terminate()
-    gameAudio.stop()
-    gameAudio.play('start')
-    const w = new Worker(new URL('./game/simulation.worker.ts', import.meta.url), { type: 'module' })
-    worker.current = w
-    let last = 0
-    w.onmessage = ({ data }: MessageEvent<State>) => {
-      if (worker.current !== w) return
-      update(data)
-      if (data.tick > last) {
-        const fx = data.fx.filter((f) => f.tick > last)
-        gameAudio.battle(fx)
-        if (data.winner !== null) gameAudio.play('end', { delay: 0.24 })
-      }
-      last = data.tick
-    }
-    w.onerror = (e) => {
-      setFailure(e.message || '模拟线程载入异常')
-      w.terminate()
-    }
-    w.postMessage({ type: 'start', config })
-    setFailure('')
-    update(initial.state)
-    select([])
+
+  function select(ids: number[]) {
+    setSelected(ids)
     place(undefined)
-    pause(false)
-    setSpeed(1)
+  }
+  function start() {
+    setSidebarOpen(true)
+    document.querySelector('.app')?.scrollTo(0, 0)
+    simulation.start()
+    select([])
     if (config.watch) cam.current?.reset()
-    else cam.current?.focus(initial.map.starts[0])
+    else cam.current?.focus(map.starts[0])
   }
   function back() {
-    gameAudio.stop()
-    worker.current?.terminate()
-    worker.current = null
-    update(null)
-    place(undefined)
+    setSidebarOpen(true)
+    simulation.stop()
     select([])
     confirmLeave(false)
-    setFailure('')
   }
   function send(order: Order) {
-    if (config.watch || !live || finished) return
-    const point =
-      'x' in order
-        ? order
-        : order.type === 'train'
-          ? state.entities.find((e) => e.id === order.id)
-          : order.type === 'attack'
-            ? state.entities.find((e) => e.id === order.target)
-            : undefined
-    gameAudio.play(order.type === 'train' || order.type === 'build' ? 'build' : 'order', { point })
-    worker.current?.postMessage({ type: 'order', order })
-    if (
-      order.type === 'build' &&
-      !placement(initial.map, state, 0, order.kind, cell(idx(order.x, order.y)))
-    )
+    simulation.send(order)
+    if (order.type === 'build' && !placement(map, state, 0, order.kind, cell(idx(order.x, order.y))))
       place(undefined)
   }
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (!live || finished || guide || leave || e.target instanceof HTMLSelectElement) return
-      if (e.key === 'Escape') {
-        select([])
-        place(undefined)
-      }
-      if (e.code === 'Space') {
-        e.preventDefault()
-        if (!e.repeat) pause((v) => !v)
-      }
-      if (e.key.toLowerCase() === 'q' && !config.watch) {
-        place(undefined)
-        select(state.entities.filter((u) => u.p === 0 && !building(u.kind)).map((u) => u.id))
-      }
+
+  const handleKey = useEffectEvent((e: KeyboardEvent) => {
+    if (!live || finished || guide || leave || failure) return
+    if (e.key === 'Escape') select([])
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (!e.repeat) simulation.togglePause()
     }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [live, finished, guide, leave, state, config])
-  const closeEditor = () => edit(undefined)
+    if (e.key.toLowerCase() === 'q' && !config.watch)
+      select(state.entities.filter((u) => u.p === 0 && !building(u.kind)).map((u) => u.id))
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [])
+
   return (
     <div className="app">
       <header>
@@ -266,17 +105,13 @@ function App() {
           <div className="transport">
             <div className="clock">
               {config.watch ? <Eye size={17} /> : <Timer size={17} />}
-              {format(state.tick / 600)}:{format((state.tick / 10) % 60)}
+              {elapsed}
             </div>
-            <button className="icon" title={paused ? '继续' : '暂停'} onClick={() => pause(!paused)}>
+            <button className="icon" title={paused ? '继续' : '暂停'} onClick={simulation.togglePause}>
               {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
             </button>
             {paused && (
-              <button
-                className="icon"
-                title="单步推进"
-                onClick={() => worker.current?.postMessage({ type: 'step' })}
-              >
+              <button className="icon" title="单步推进" onClick={simulation.step}>
                 <StepForward />
               </button>
             )}
@@ -284,7 +119,7 @@ function App() {
               <button
                 key={n}
                 className={speed === n ? 'speed active' : 'speed'}
-                onClick={() => setSpeed(n)}
+                onClick={() => simulation.setSpeed(n)}
               >
                 {n}×
               </button>
@@ -323,130 +158,47 @@ function App() {
       <div className="layout">
         <Battlefield
           ref={cam}
+          sidebarOpen={sidebarOpen}
+          toggleSidebar={() => setSidebarOpen((open) => !open)}
           config={config}
-          map={initial.map}
+          map={map}
           state={state}
-          speed={effective}
+          speed={simulation.effective}
           live={live}
           build={build}
           selected={selected}
           seed={(seed) => change({ ...config, seed })}
-          select={(ids) => {
-            select(ids)
-            place(undefined)
-          }}
+          select={select}
           send={send}
           cancel={() => place(undefined)}
         />
-        {!live ? (
-          <Setup config={config} change={change} edit={edit} start={start} />
-        ) : (
-          <Match
-            state={state}
-            config={config}
-            units={units}
-            select={(ids) => {
-              select(ids)
-              place(undefined)
-            }}
-            send={send}
-            focus={(p) => cam.current?.focus(p)}
-            build={build}
-            place={place}
-            exit={() => confirmLeave(true)}
-          />
-        )}
+        <aside id="sidebar" className={'sidebar ' + (live ? 'match' : 'setup')} inert={!sidebarOpen}>
+          {!live ? (
+            <Setup config={config} change={change} edit={edit} start={start} />
+          ) : (
+            <Match
+              state={state}
+              config={config}
+              units={units}
+              select={select}
+              send={send}
+              focus={(p) => cam.current?.focus(p)}
+              build={build}
+              place={place}
+              exit={() => confirmLeave(true)}
+            />
+          )}
+        </aside>
       </div>
       {guide && <Guide close={() => help(false)} />}
       {editor !== undefined && (
-        <Modal close={closeEditor} large>
-          <div className="edit-slot">
-            <Select
-              label="脚本玩家"
-              items={config.slots.flatMap((_, i) =>
-                !i && !config.watch
-                  ? []
-                  : [
-                      ['' + i, 'P' + (i + 1) + ' · ' + teams[config.slots[i].team] + ' 队'] as [
-                        string,
-                        string,
-                      ],
-                    ],
-              )}
-              value={editor}
-              change={(s) => edit(Number(s))}
-            />
-          </div>
-          <Suspense fallback={<article>正在加载编辑器…</article>}>
-            <Editor
-              key={editor}
-              p={editor}
-              value={config.slots[editor].code}
-              close={closeEditor}
-              save={(code) => {
-                change({
-                  ...config,
-                  slots: config.slots.map((s, i) =>
-                    i === editor ? { ...s, style: 'custom', code } : s,
-                  ),
-                })
-                closeEditor()
-              }}
-            />
-          </Suspense>
-        </Modal>
+        <ScriptDialog config={config} change={change} editor={editor} edit={edit} />
       )}
-      {leave && (
-        <Modal close={() => confirmLeave(false)}>
-          <article>
-            <h2>结束当前对局？</h2>
-            <p>阵营、地图种子和 AI 脚本会保留，当前战斗进度将丢失。</p>
-          </article>
-          <footer>
-            <button className="secondary" onClick={() => confirmLeave(false)}>
-              继续对局
-            </button>
-            <button className="primary" onClick={back}>
-              返回设置
-            </button>
-          </footer>
-        </Modal>
-      )}
-      {finished && (
-        <Modal>
-          <div className="result">
-            <Trophy size={44} />
-            <h2>{state.winner === -1 ? '平局' : teams[state.winner!] + ' 队获胜'}</h2>
-            <p>
-              战斗用时 {format(state.tick / 600)}:{format((state.tick / 10) % 60)} · 共击毁{' '}
-              {state.players.reduce((t, p) => t + p.kills, 0)} 个目标
-            </p>
-          </div>
-          <footer>
-            <button className="secondary" onClick={back}>
-              返回设置
-            </button>
-            <button className="primary" onClick={start}>
-              <RotateCcw />
-              再来一局
-            </button>
-          </footer>
-        </Modal>
-      )}
-      {failure && (
-        <Modal>
-          <article>
-            <h2>游戏未能运行</h2>
-            <p>{failure}</p>
-          </article>
-          <footer>
-            <button className="primary" onClick={back}>
-              返回设置
-            </button>
-          </footer>
-        </Modal>
-      )}
+      {leave && <LeaveDialog close={() => confirmLeave(false)} back={back} />}
+      {finished && <ResultDialog state={state} elapsed={elapsed} back={back} start={start} />}
+      {failure && <FailureDialog failure={failure} back={back} />}
     </div>
   )
 }
+
 createRoot(document.getElementById('root')!).render(<App />)

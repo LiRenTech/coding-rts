@@ -1,4 +1,5 @@
-import { colors, building, type Kind } from '../game/model'
+import { building, type Kind } from '../game/catalog'
+import { colors } from '../game/model'
 import { canvas, rect, poly } from './ground'
 
 export type LayerArt = 'whole' | 'body' | 'top'

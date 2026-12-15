@@ -4,7 +4,8 @@ import {
   type QuickJSContext,
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
-import { W, H, building, type Order } from '../game/model'
+import { building } from '../game/catalog'
+import { W, H, TICKS_PER_SECOND, type Order } from '../game/model'
 import type { Engine } from '../game/engine'
 
 export async function sandbox(source: string, wasmLocation?: string) {
@@ -49,15 +50,14 @@ export async function sandbox(source: string, wasmLocation?: string) {
     step(engine: Engine, me: number) {
       const { entities, tick, players } = engine.state
       const view = entities.map((u) => ({ ...u, building: building(u.kind) }))
-      const team = engine.config.slots[me].team
       const data = {
         width: W,
         height: H,
-        time: tick / 10,
+        time: tick / TICKS_PER_SECOND,
         me,
         gold: players[me].gold,
         units: view.filter((u) => u.p === me),
-        enemies: view.filter((u) => engine.config.slots[u.p].team !== team),
+        enemies: view.filter((u) => engine.isEnemy(me, u.p)),
       }
       const raw = run('JSON.stringify(onTick(' + JSON.stringify(data) + ') ?? [])')
       if (raw.length > 32768) throw new Error('单次指令过长')

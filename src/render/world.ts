@@ -5,25 +5,24 @@ import { Viewport } from './camera'
 import { Waves } from './waves'
 import { art, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
+import { building, defs, type Kind } from '../game/catalog'
 import {
   W,
   H,
+  TICKS_PER_SECOND,
+  TICK_MS,
   colors,
   idx,
   cell,
   inside,
   placement,
-  building,
   clamp,
-  stat,
-  defs,
   teams,
   type Terrain,
   type Point,
   type State,
   type Entity,
   type Config,
-  type Kind,
 } from '../game/model'
 export type Frame = {
   state: State
@@ -52,6 +51,7 @@ export class World {
   private textures = new Map<string, Texture>()
   private hud = canvas(1, 1)
   private resizeObserver?: ResizeObserver
+  private resizePending = true
   private ratio = 1
   private frame!: Frame
   private changed = 0
@@ -107,13 +107,20 @@ export class World {
       this.symbols,
     )
     this.host.append(this.app.canvas, this.hud.canvas)
-    this.resizeObserver = new ResizeObserver(() => this.resize())
+    // Resizing clears both canvases. Do it immediately before drawing, so a
+    // sidebar transition never presents an empty frame between resize and paint.
+    this.resizeObserver = new ResizeObserver(() => {
+      this.resizePending = true
+    })
     this.resizeObserver.observe(this.host)
-    this.resize()
     this.draw()
   }
   private resize() {
-    this.view.resize(this.host.clientWidth || 1, this.host.clientHeight || 1)
+    this.resizePending = false
+    const width = this.host.clientWidth || 1,
+      height = this.host.clientHeight || 1
+    if (width === this.width && height === this.height) return
+    this.view.resize(width, height)
     this.app.renderer.resize(this.width, this.height)
     this.hud.canvas.width = this.width * this.ratio
     this.hud.canvas.height = this.height * this.ratio
@@ -286,9 +293,10 @@ export class World {
     if (this.stopped) return
     this.raf = requestAnimationFrame(this.draw)
     if (!this.frame) return
+    if (this.resizePending) this.resize()
     const now = performance.now(),
       blend = this.frame.speed
-        ? clamp(((now - this.changed) * Math.min(2, this.frame.speed)) / 100, 0, 1)
+        ? clamp(((now - this.changed) * Math.min(2, this.frame.speed)) / TICK_MS, 0, 1)
         : 1
     const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0
     this.last = now
@@ -365,7 +373,7 @@ export class World {
             top.rotation =
               interpolateAngle(from.aim, e.aim, blend) + (building(e.kind) ? Math.PI / 2 : 0)
         }
-        const off = defs[e.kind][8] === 'air' ? 8 : 3
+        const off = defs[e.kind].layer === 'air' ? 8 : 3
         shadow.position.set(unit.x + off * 0.64, unit.y + off)
         shadow.rotation = unit.rotation
         if (!far && selectedUnit) ring(pos, building(e.kind) ? 1.93 : 0.99, '#efffaf', 0.82, '#cefb6133')
@@ -409,16 +417,16 @@ export class World {
         c.fillStyle = '#fff'
         c.fillText(text, x, by + 1)
       }
-      if (live && (!far || selectedUnit) && (e.hp < defs[e.kind][2] || selectedUnit || e.queue.length)) {
+      if (live && (!far || selectedUnit) && (e.hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
         const w = clamp(s * (building(e.kind) ? 2.7 : 1.45), 18, 90)
         const y1 = y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
         c.fillStyle = '#0e1922'
         c.fillRect(x - w / 2 - 1, y1 - 1, w + 2, 5)
-        c.fillStyle = e.hp < defs[e.kind][2] * 0.3 ? '#ff714a' : color
-        c.fillRect(x - w / 2, y1, (w * e.hp) / defs[e.kind][2], 3)
+        c.fillStyle = e.hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
+        c.fillRect(x - w / 2, y1, (w * e.hp) / defs[e.kind].hp, 3)
         if (e.queue.length) {
           c.fillStyle = '#ffed89'
-          c.fillRect(x - w / 2, y1 + 4, (w * e.work) / (stat(e.queue[0]).seconds * 10), 2)
+          c.fillRect(x - w / 2, y1 + 4, (w * e.work) / (defs[e.queue[0]].seconds * TICKS_PER_SECOND), 2)
         }
       }
     }
@@ -452,12 +460,6 @@ export class World {
       else ring(this.mark, 0.18 + age * 0.75, this.mark.attack ? '#ff5638' : '#d9ff63', 0.8)
     }
     if (build && this.mouse) {
-      const home = state.entities.find((e) => e.p === 0 && e.kind === 'hq')
-      if (home) {
-        c.setLineDash([5, 5])
-        ring(home, build === 'port' ? 17 : 10, '#e4ffbba6', 1, '#cafe9e18')
-        c.setLineDash([])
-      }
       const p = this.position(this.mouse)
       if (inside(p.x, p.y)) {
         const snap = cell(idx(p.x, p.y)),

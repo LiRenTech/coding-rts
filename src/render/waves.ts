@@ -44,7 +44,9 @@ export class Waves extends Container {
       right = left + v.width / v.size + 4,
       top = -v.y / v.size - 2,
       bottom = top + v.height / v.size + 4
-    for (let i = 0; i < this.crests.length; i += far ? 3 : 1) {
+    // Bound the number of animated sprites when the full ocean is visible.
+    const stride = far ? Math.max(3, Math.ceil(this.crests.length / 650)) : 1
+    for (let i = 0; i < this.crests.length; i += stride) {
       const f = this.crests[i]
       if (f.x < left || f.y < top || f.x > right || f.y > bottom) continue
       const phase = seconds * f.rate + f.phase,

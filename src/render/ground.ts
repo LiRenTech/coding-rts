@@ -185,7 +185,20 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
   const turf = ['598e48', '649e4f', '6ba651', '72ad55', '7eb858', '89bf5b', '8bc45b', '96c85f'].map(
     color,
   )
-  const sea = ['1d6792', '20729f', '207eab', '2688b1', '2c96b9', '36abc4', '4dbfcb', '81d9d5'].map(color)
+  const sea = [
+    '81d9d5',
+    '4dbfcb',
+    '36abc4',
+    '2c96b9',
+    '2688b1',
+    '207eab',
+    '20729f',
+    '1d6792',
+    '1b608c',
+    '195984',
+    '18527d',
+    '164b76',
+  ].map(color)
   const beach = [
     '427847',
     '76a84e',
@@ -254,22 +267,24 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
                   : turf[g]
       } else {
         const depth = d + b * 1.7 + fine
+        // Keep the shallow surf bright; broad, uneven depth bands separate the
+        // open sea from the shelf at both texture resolutions.
         const q =
           depth < 1.4
-            ? 7
+            ? 0
             : depth < 5
-              ? 6
+              ? 1
               : depth < 9
-                ? 5
+                ? 2
                 : depth < 15
-                  ? 4
+                  ? 3
                   : depth < 22
-                    ? 3
+                    ? 4
                     : depth < 32
-                      ? 2
+                      ? 5
                       : depth < 46
-                        ? 1
-                        : 0
+                        ? 6
+                        : 7 + clamp(Math.floor((depth - 46) / 32 + a * 0.8 + b * 0.25), 0, 4)
         data[i] = compact
           ? depth < 1.7
             ? beach[8]

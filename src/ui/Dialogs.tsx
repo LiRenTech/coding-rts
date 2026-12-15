@@ -1,0 +1,190 @@
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { BookOpen, X, Trophy, RotateCcw } from 'lucide-react'
+import { defs } from '../game/catalog'
+import { teams, TICKS_PER_SECOND, QUEUE_LIMIT, type Config, type State } from '../game/model'
+import { Select } from './Select'
+
+const Editor = lazy(() => import('./Editor'))
+
+function Modal({
+  children,
+  close,
+  large,
+}: {
+  children: ReactNode
+  close?: () => void
+  large?: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    ref.current!.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className={large ? 'wide' : ''}
+      onCancel={(e) => {
+        e.preventDefault()
+        close?.()
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close?.()
+      }}
+    >
+      <div>{children}</div>
+    </dialog>
+  )
+}
+export function Guide({ close }: { close: () => void }) {
+  return (
+    <Modal close={close}>
+      <div className="dialog-title">
+        <BookOpen />
+        操作指南
+        <button className="icon" onClick={close} title="关闭">
+          <X />
+        </button>
+      </div>
+      <article>
+        <h3>赢得对局</h3>
+        <p>摧毁所有其他阵营的大本营。相同阵营互为盟友，资源独立。自己的大本营被摧毁后可以继续观战。</p>
+        <h3>指挥部队</h3>
+        <p>
+          手动参战时你是 P1。左键单选、拖动框选、Shift 加选，右键移动或指定敌人，Shift +
+          右键边走边打。单位停下后自动攻击。按 Q 全选部队，Esc 取消选择或建造。触屏可先点选再点目的地。
+        </p>
+        <h3>建造与生产</h3>
+        <p>
+          大本营每秒提供 {defs.hq.income} 金币，每座金矿每秒提供 {defs.mine.income}{' '}
+          金币。全图均可建造，建筑数量不限。
+          海军工厂建在水面，其他建筑建在平地，建筑之间要留出间距。选中己方工厂可生产单位，每座工厂最多排队
+          {QUEUE_LIMIT} 个。桥面通车，桥下通船，高山禁止通行。
+        </p>
+        <h3>镜头与时间</h3>
+        <p>
+          滚轮围绕指针缩放，远景自动切换为阵营图标。Home 居中显示全图，还可以继续缩小。 用
+          WASD、方向键或中键拖动平移，最远可将地图一角移到视野中心。观战时或在地图外的黑色区域也可用左键拖动。
+          空格暂停或继续，暂停后可单步推进 {1 / TICKS_PER_SECOND} 秒。
+        </p>
+        <h3>自编 AI</h3>
+        <p>
+          对局设置中点击“编写 AI 脚本”，为指定玩家保存 JavaScript
+          策略。每秒执行一次，脚本若报错或超时会停止，并在玩家列表显示原因。
+        </p>
+      </article>
+      <footer>
+        <button className="primary" onClick={close}>
+          知道了
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+export function ScriptDialog({
+  config,
+  change,
+  editor,
+  edit,
+}: {
+  config: Config
+  change: (updated: Config) => void
+  editor: number
+  edit: (p?: number) => void
+}) {
+  const closeEditor = () => edit(undefined)
+  const items: [string, string][] = []
+  config.slots.forEach(({ team }, i) => {
+    if (config.watch || i !== 0) items.push([String(i), 'P' + (i + 1) + ' · ' + teams[team] + ' 队'])
+  })
+  return (
+    <Modal close={closeEditor} large>
+      <div className="edit-slot">
+        <Select label="脚本玩家" items={items} value={editor} change={(s) => edit(Number(s))} />
+      </div>
+      <Suspense fallback={<article>正在加载编辑器…</article>}>
+        <Editor
+          key={editor}
+          p={editor}
+          value={config.slots[editor].code}
+          close={closeEditor}
+          save={(code) => {
+            change({
+              ...config,
+              slots: config.slots.map((s, i) => (i === editor ? { ...s, style: 'custom', code } : s)),
+            })
+            closeEditor()
+          }}
+        />
+      </Suspense>
+    </Modal>
+  )
+}
+
+export function LeaveDialog({ close, back }: { close: () => void; back: () => void }) {
+  return (
+    <Modal close={close}>
+      <article>
+        <h2>结束当前对局？</h2>
+        <p>阵营、地图种子和 AI 脚本会保留，当前战斗进度将丢失。</p>
+      </article>
+      <footer>
+        <button className="secondary" onClick={close}>
+          继续对局
+        </button>
+        <button className="primary" onClick={back}>
+          返回设置
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+export function ResultDialog({
+  state,
+  elapsed,
+  start,
+  back,
+}: {
+  state: State
+  elapsed: string
+  start: () => void
+  back: () => void
+}) {
+  return (
+    <Modal>
+      <div className="result">
+        <Trophy size={44} />
+        <h2>{state.winner === -1 ? '平局' : teams[state.winner!] + ' 队获胜'}</h2>
+        <p>
+          战斗用时 {elapsed} · 共击毁 {state.players.reduce((t, p) => t + p.kills, 0)} 个目标
+        </p>
+      </div>
+      <footer>
+        <button className="secondary" onClick={back}>
+          返回设置
+        </button>
+        <button className="primary" onClick={start}>
+          <RotateCcw />
+          再来一局
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+export function FailureDialog({ failure, back }: { failure: string; back: () => void }) {
+  return (
+    <Modal>
+      <article>
+        <h2>游戏未能运行</h2>
+        <p>{failure}</p>
+      </article>
+      <footer>
+        <button className="primary" onClick={back}>
+          返回设置
+        </button>
+      </footer>
+    </Modal>
+  )
+}

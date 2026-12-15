@@ -1,16 +1,5 @@
-import {
-  W,
-  H,
-  idx,
-  cell,
-  clamp,
-  Tile,
-  distance,
-  canEnter,
-  type Layer,
-  type Terrain,
-  type Point,
-} from './model'
+import { W, H, idx, Tile, type Terrain, type Point } from './model'
+import { Paths, neighbors } from './pathfinding'
 
 export function rng(seed: number) {
   return () => {
@@ -33,6 +22,22 @@ export function noise(seed: number) {
     )
   }
 }
+// Keep terrain noise and spawns in mainland coordinates, so widening the sea
+// does not shrink the plains or move the river relative to the bases.
+const mainlandWidth = 192,
+  mainlandHeight = 144
+const west = (W - mainlandWidth) / 2,
+  north = (H - mainlandHeight) / 2
+export const SEA_LANE = 10
+
+function coastDistance(x: number, y: number) {
+  const dx = Math.min(x, mainlandWidth - 1 - x)
+  const dy = Math.min(y, mainlandHeight - 1 - y)
+  const radius = 21
+  if (dx >= radius || dy >= radius) return Math.min(dx, dy)
+  return radius - Math.hypot(radius - dx, radius - dy)
+}
+
 // Every base has a wide landing area and a nearby shore. A cove reaches in
 // from the closest map edge without interrupting the main navigation channel.
 function startingPoints(count: number, random: () => number): Point[] {
@@ -52,29 +57,33 @@ function startingPoints(count: number, random: () => number): Point[] {
 export function generate(seed: number, count: number): Terrain {
   const r = rng(seed),
     n = noise(seed + 763),
-    starts = startingPoints(count, r)
-  const tiles = new Uint8Array(W * H)
+    bases = startingPoints(count, r)
+  const tiles = new Uint8Array(W * H).fill(Tile.Water)
   const phase = r() * Math.PI * 2
   const river = (y: number) =>
     W / 2 + Math.sin(phase + y * 0.055) * 12 + Math.sin(phase + y * 0.12) * 3.2 + n(y / 14, 80) * 3.5
-  const coves = starts.map(({ x, y }) => {
-    const side = Math.min(x, W - x) < Math.min(y, H - y)
+  const coves = bases.map(({ x, y }) => {
+    const side = Math.min(x, mainlandWidth - x) < Math.min(y, mainlandHeight - y)
     return {
-      x: side ? (x < W / 2 ? 0 : W) : x,
-      y: side ? y : y < H / 2 ? 0 : H,
-      rx: side ? Math.min(x, W - x) - 12 : 7,
-      ry: side ? 7 : Math.min(y, H - y) - 12,
+      x: side ? (x < mainlandWidth / 2 ? 0 : mainlandWidth) : x,
+      y: side ? y : y < mainlandHeight / 2 ? 0 : mainlandHeight,
+      rx: side ? Math.min(x, mainlandWidth - x) - 12 : 7,
+      ry: side ? 7 : Math.min(y, mainlandHeight - y) - 12,
     }
   })
-  for (let y = 0; y < H; y++) {
-    const axis = river(y)
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x
+  // The uninterrupted outer lane is water even at the largest headlands.
+  for (let row = SEA_LANE; row < H - SEA_LANE; row++) {
+    const y = row - north,
+      axis = river(y)
+    for (let col = SEA_LANE; col < W - SEA_LANE; col++) {
+      const x = col - west,
+        i = row * W + col
+      tiles[i] = Tile.Land
       let near = Infinity
-      for (const s of starts) near = Math.min(near, (x + 0.5 - s.x) ** 2 + (y + 0.5 - s.y) ** 2)
+      for (const s of bases) near = Math.min(near, (x + 0.5 - s.x) ** 2 + (y + 0.5 - s.y) ** 2)
       if (near < (10.7 + n(x / 4, y / 4)) ** 2) continue
       const warp = n(x / 11 + 52, y / 11) * 3 + n(x / 4, y / 4) * 1.3 + n(x / 2 + 52, y / 2) * 0.4
-      const shore = Math.min(x, W - x - 1, y, H - y - 1) - 2.3 + warp
+      const shore = coastDistance(x, y) - 1.2 + warp + 3.5 * n(x / 24, y / 24 + 31)
       let cove = false
       for (const b of coves) {
         if (((x - b.x) / b.rx) ** 2 + ((y - b.y) / b.ry) ** 2 < 1 + warp * 0.11) {
@@ -84,7 +93,7 @@ export function generate(seed: number, count: number): Terrain {
       }
       const width =
         3.3 + 1.7 * n(y / 15, 20) + 0.55 * n(x / 3, y / 3) + 3.8 * Math.max(0, n(x / 12, y / 12 + 13))
-      const channel = Math.abs(x - axis) - width
+      const channel = Math.abs(col - axis) - width
       const pond = n(x / 16 + 33, y / 15 + 47) + n(x / 6 + 6, y / 6) * 0.27
       if (shore < 0 || cove || channel < 0 || pond < -0.87) {
         tiles[i] = Tile.Water
@@ -98,14 +107,14 @@ export function generate(seed: number, count: number): Terrain {
   for (const y0 of [21, 54, 88, 122]) {
     let best = Infinity,
       crossing = 0
-    for (let y = y0 - 7; y <= y0 + 7; y++) {
-      const x = Math.round(river(y))
+    for (let y = y0 + north - 7; y <= y0 + north + 7; y++) {
+      const x = Math.round(river(y - north))
       if (tiles[y * W + x] !== Tile.Water || tiles[(y + 1) * W + x] !== Tile.Water) continue
       let l = x,
         h = x
       while (l > 0 && tiles[y * W + l] === Tile.Water) l--
       while (h < W - 1 && tiles[y * W + h] === Tile.Water) h++
-      const score = h - l + Math.abs(y - y0) * 0.4
+      const score = h - l + Math.abs(y - north - y0) * 0.4
       if (score < best) {
         best = score
         crossing = y
@@ -113,7 +122,7 @@ export function generate(seed: number, count: number): Terrain {
     }
     if (!crossing) continue
     for (const y of [crossing, crossing + 1]) {
-      const x = Math.round(river(crossing))
+      const x = Math.round(river(crossing - north))
       for (const dir of [-1, 1])
         for (let j = dir === 1 ? 1 : 0; j < 23; j++) {
           const i = idx(x + dir * j, y)
@@ -125,6 +134,7 @@ export function generate(seed: number, count: number): Terrain {
         }
     }
   }
+  const starts = bases.map(({ x, y }) => ({ x: x + west, y: y + north }))
   const map = { tiles, starts, seed }
   // A single flood fill handles the normal case. For an isolated spawn, carve
   // the shortest connector to the already reachable region, then recheck.
@@ -154,76 +164,4 @@ export function generate(seed: number, count: number): Terrain {
     land = new Paths(map).field('land', origin)
   }
   return map
-}
-export function neighbors(i: number) {
-  const a: number[] = []
-  if (i >= W) a.push(i - W)
-  if (i % W < W - 1) a.push(i + 1)
-  if (i < W * (H - 1)) a.push(i + W)
-  if (i % W) a.push(i - 1)
-  return a
-}
-
-// Shared reverse BFS fields for squads heading to the same destination.
-export class Paths {
-  private cache = new Map<string, Int16Array>()
-  constructor(private map: Terrain) {}
-  field(layer: Layer, dest: number) {
-    const key = layer + dest
-    let field = this.cache.get(key)
-    if (field) return field
-    field = new Int16Array(W * H).fill(-1)
-    const q = new Int32Array(W * H)
-    let start = 0,
-      end = 0
-    q[end++] = dest
-    field[dest] = 0
-    while (start < end) {
-      const i = q[start++]
-      for (const delta of [-W, 1, W, -1]) {
-        const j = i + delta
-        if ((delta === 1 && i % W === W - 1) || (delta === -1 && i % W === 0)) continue
-        if (field[j] !== -1 || !canEnter(layer, this.map.tiles[j])) continue
-        field[j] = field[i] + 1
-        q[end++] = j
-      }
-    }
-    if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!)
-    this.cache.set(key, field)
-    return field
-  }
-  // For a sea unit ordered inland (or the reverse), find the nearest reachable tile.
-  destination(layer: Layer, from: Point, to: Point) {
-    const a = idx(from.x, from.y),
-      b = idx(clamp(to.x, 0, W - 1), clamp(to.y, 0, H - 1))
-    if (canEnter(layer, this.map.tiles[b]) && this.field(layer, b)[a] >= 0) return b
-    const reach = this.field(layer, a)
-    let best = a,
-      dist = Infinity
-    for (let j = 0; j < reach.length; j++)
-      if (reach[j] >= 0) {
-        const d = distance(cell(j), to)
-        if (d < dist) {
-          best = j
-          dist = d
-        }
-      }
-    return best
-  }
-  next(layer: Layer, pos: Point, dest: number) {
-    const field = this.field(layer, dest),
-      i = idx(pos.x, pos.y)
-    let next = i
-    const near = neighbors(i)
-    for (const j of near) if (field[j] >= 0 && field[j] < field[next]) next = j
-    // Diagonal shortcuts only where both adjacent cells are open.
-    for (const dx of [-1, 1])
-      for (const dy of [-W, W]) {
-        if (!near.includes(i + dx) || !near.includes(i + dy) || field[i + dx] < 0 || field[i + dy] < 0)
-          continue
-        const j = i + dx + dy
-        if (field[j] >= 0 && field[j] < field[next]) next = j
-      }
-    return cell(next)
-  }
 }

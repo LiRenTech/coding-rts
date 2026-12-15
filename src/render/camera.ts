@@ -29,7 +29,7 @@ export class Viewport {
   resize(w: number, h: number) {
     this.width = w
     this.height = h
-    this.follow = this.anchor = undefined
+    this.anchor = undefined
     if (this.autoFit) this.overview(true)
     else {
       this.zoom = Math.max(this.min, this.zoom)

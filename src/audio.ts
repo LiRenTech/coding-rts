@@ -5,6 +5,8 @@ const samples = [
   'toggle',
   'order',
   'build',
+  'construction',
+  'ready',
   'hit-a',
   'hit-b',
   'burst-a',
@@ -21,16 +23,16 @@ type Voice = {
   pan: StereoPannerNode
   release: GainNode
   point?: Point
-  battle: boolean
+  ambient: boolean
   priority: number
 }
-type Options = { point?: Point; volume?: number; delay?: number }
+type Options = { point?: Point; volume?: number; delay?: number; ambient?: boolean }
 const neutral = { pan: 0, gain: 1, cutoff: 15000 }
 const MAX_VOICES = 16
 
 // Distances are in half-view widths and heights. Audio follows the actual camera,
 // including while its scale is interpolating and parts of the view lie off-map.
-export function spatialMix(view: View | undefined, point?: Point, battle = true): Mix {
+export function spatialMix(view: View | undefined, point?: Point, ambient = true): Mix {
   if (!view || !point) return neutral
   const dx = ((point.x - view.center.x) * view.size * 2) / view.width
   const dy = ((point.y - view.center.y) * view.size * 2) / view.height
@@ -38,7 +40,7 @@ export function spatialMix(view: View | undefined, point?: Point, battle = true)
   const pan = 0.9 * Math.tanh(dx * 1.2)
   const gain = clamp((3 - distance) / 1.2, 0, 1) / (1 + 0.85 * distance * distance)
   // UI confirmations retain a quiet centred component even for remote orders.
-  return battle
+  return ambient
     ? { pan, gain, cutoff: 1800 + 13200 / (1 + distance * distance) }
     : { pan: pan * 0.65, gain: 0.55 + 0.45 * gain, cutoff: 9500 + 5500 * gain }
 }
@@ -106,8 +108,12 @@ class GameAudio {
   private enabled = true
   private session = 0
   private view?: View
-  private shots = new BurstBudget(4, 68)
-  private bursts = new BurstBudget(3, 145)
+  private budgets = {
+    shot: new BurstBudget(4, 68),
+    boom: new BurstBudget(3, 145),
+    construction: new BurstBudget(3, 250),
+    ready: new BurstBudget(3, 300),
+  }
   private hit = 0
   private burst = 0
 
@@ -116,7 +122,7 @@ class GameAudio {
     for (const voice of this.active) if (voice.point) this.position(voice, false)
   }
   private position(v: Voice, initial: boolean) {
-    const mix = spatialMix(this.view, v.point, v.battle)
+    const mix = spatialMix(this.view, v.point, v.ambient)
     const now = this.context!.currentTime
     const set = (param: AudioParam, value: number) => {
       if (initial) param.value = value
@@ -172,7 +178,7 @@ class GameAudio {
     this.session++
     for (const v of this.active) this.retire(v, seconds)
   }
-  play(name: Cue, { point, volume = 1, delay = 0 }: Options = {}) {
+  play(name: Cue, { point, volume = 1, delay = 0, ambient = false }: Options = {}) {
     if (!this.enabled || typeof AudioContext === 'undefined') return
     try {
       this.unlock()
@@ -183,9 +189,8 @@ class GameAudio {
     void this.buffers.get(name)?.then((buffer) => {
       if (!buffer || !this.enabled || session !== this.session) return
       const ctx = this.context!,
-        bus = this.output!,
-        battle = isBattle(name)
-      const priority = battle ? (name.startsWith('burst') ? 1 : 0) : 2
+        bus = this.output!
+      const priority = ambient ? (name.startsWith('hit') ? 0 : 1) : 2
       if (this.active.size >= MAX_VOICES) {
         const quietest = [...this.active].sort(
           (a, b) => a.priority - b.priority || a.spatial.gain.value - b.spatial.gain.value,
@@ -198,7 +203,7 @@ class GameAudio {
       const voice: Voice = {
         source,
         point,
-        battle,
+        ambient,
         priority,
         filter: ctx.createBiquadFilter(),
         spatial: ctx.createGain(),
@@ -227,17 +232,31 @@ class GameAudio {
       source.start(ctx.currentTime + delay)
     })
   }
-  battle(fx: Effect[]) {
+  events(fx: Effect[], player?: number) {
     if (!this.enabled || !fx.length) return
     const now = performance.now()
-    for (const type of ['shot', 'boom'] as const) {
-      const boom = type === 'boom'
-      const candidates = fx
-        .filter((f) => f.type === type)
+    for (const type of ['construction', 'ready', 'shot', 'boom'] as const) {
+      const completion = type === 'construction' || type === 'ready'
+      const matching = fx.filter((f) => f.type === type)
+      if (!matching.length) continue
+      // Keep the player's completion cues audible when the camera is away from base.
+      // Nearby AI and spectator events share the positional mix and density limits.
+      if (completion && player !== undefined) {
+        const own = matching.filter((f) => f.p === player)
+        own.forEach((point, i) =>
+          this.play(type, {
+            point,
+            volume: 0.95 / Math.sqrt(own.length),
+            delay: i * 0.04,
+          }),
+        )
+      }
+      const candidates = matching
+        .filter((f) => !completion || f.p !== player)
         .map((f) => ({ point: f, ...spatialMix(this.view, f) }))
         .filter((s) => s.gain > 0.025)
         .sort((a, b) => b.gain - a.gain)
-      const count = (boom ? this.bursts : this.shots).take(now, candidates.length)
+      const count = this.budgets[type].take(now, candidates.length)
       if (!count) continue
       // Let both flanks be heard before layering more sounds from the same cluster.
       const chosen: typeof candidates = []
@@ -250,16 +269,24 @@ class GameAudio {
         if (!chosen.includes(c)) chosen.push(c)
       }
       const level =
-        (boom ? 0.78 : 0.56) / Math.sqrt(1 + 0.38 * (chosen.length - 1) + 0.1 * this.active.size)
+        (completion ? 0.68 : type === 'boom' ? 0.78 : 0.56) /
+        Math.sqrt(1 + 0.38 * (chosen.length - 1) + 0.1 * this.active.size)
       chosen.forEach(({ point }, i) => {
-        const name = boom
-          ? this.burst++ % 2
-            ? 'burst-a'
-            : 'burst-b'
-          : this.hit++ % 2
-            ? 'hit-a'
-            : 'hit-b'
-        this.play(name, { point, volume: level, delay: i * 0.018 + Math.random() * 0.014 })
+        const name = completion
+          ? type
+          : type === 'boom'
+            ? this.burst++ % 2
+              ? 'burst-a'
+              : 'burst-b'
+            : this.hit++ % 2
+              ? 'hit-a'
+              : 'hit-b'
+        this.play(name, {
+          point,
+          ambient: true,
+          volume: level,
+          delay: i * (completion ? 0.042 : 0.018) + Math.random() * 0.014,
+        })
       })
     }
   }

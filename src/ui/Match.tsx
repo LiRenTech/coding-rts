@@ -9,30 +9,42 @@ import {
   Flag,
   ChevronRight,
 } from 'lucide-react'
+import { defs, production, building, structures, type Kind } from '../game/catalog'
 import {
-  defs,
-  stat,
-  production,
-  building,
   colors,
   styles,
   teams,
-  structures,
   CAP,
+  TICKS_PER_SECOND,
+  QUEUE_LIMIT,
   type Config,
   type Entity,
   type State,
-  type Kind,
   type Order,
   type Point,
 } from '../game/model'
-import { Soldier } from './Setup'
+import { Soldier } from './Soldier'
 import { art } from '../render/art'
 const images = new Map<string, string>()
 function icon(kind: Kind, p = 0) {
   if (!images.has(kind + p)) images.set(kind + p, art(kind, p).toDataURL())
   return images.get(kind + p)
 }
+
+function summarizePlayers(state: State) {
+  const rows = state.players.map<{ base?: Entity; army: number[]; income: number }>(() => ({
+    army: [],
+    income: 0,
+  }))
+  for (const e of state.entities) {
+    const row = rows[e.p]
+    if (e.kind === 'hq') row.base = e
+    if (!building(e.kind)) row.army.push(e.id)
+    row.income += defs[e.kind].income
+  }
+  return rows
+}
+
 interface Props {
   config: Config
   state: State
@@ -46,14 +58,19 @@ interface Props {
 }
 export function Match({ config, state, units, select, send, focus, build, place, exit }: Props) {
   const manual = !config.watch && state.players[0].alive
-  const mine = state.entities.filter((e) => e.p === 0)
-  const army = mine.filter((e) => !building(e.kind))
+  const rows = summarizePlayers(state)
+  const { army, income } = rows[0]
   const single = units.length === 1 ? units[0] : undefined
   const factory = single?.p === 0 ? production[single.kind] : undefined
-  const income = 9 + mine.filter((e) => e.kind === 'mine').length * 10
   const gold = state.players[0].gold
+  function focusBase(p: number) {
+    const base = rows[p].base
+    if (!base) return
+    focus(base)
+    select([base.id])
+  }
   function row(kind: Kind) {
-    const { name, cost, seconds } = stat(kind)
+    const { name, cost, seconds } = defs[kind]
     return (
       <button
         className={'item ' + (build === kind ? 'chosen' : '')}
@@ -77,7 +94,7 @@ export function Match({ config, state, units, select, send, focus, build, place,
     )
   }
   return (
-    <aside className="sidebar match">
+    <>
       <div className="side-body">
         {manual ? (
           <>
@@ -89,24 +106,11 @@ export function Match({ config, state, units, select, send, focus, build, place,
               {army.length} / {CAP}
             </div>
             <div className="quick">
-              <button
-                className="secondary"
-                onClick={() => {
-                  select(army.map((e) => e.id))
-                  place()
-                }}
-              >
+              <button className="secondary" onClick={() => select(army)}>
                 <Crosshair />
                 全选部队
               </button>
-              <button
-                className="secondary"
-                onClick={() => {
-                  const h = mine.find((e) => e.kind === 'hq')!
-                  focus(h)
-                  select([h.id])
-                }}
-              >
+              <button className="secondary" onClick={() => focusBase(0)}>
                 <Focus />
                 回到基地
               </button>
@@ -123,19 +127,14 @@ export function Match({ config, state, units, select, send, focus, build, place,
             <span>击毁</span>
           </div>
           {config.slots.map((slot, p) => {
-            const pl = state.players[p],
-              own = state.entities.filter((u) => u.p === p)
+            const pl = state.players[p]
             return (
               <div key={p}>
                 <button
                   className={'score-row ' + (pl.alive ? '' : 'out')}
                   disabled={!pl.alive}
                   title={(!config.watch && !p ? '你' : styles[slot.style]) + ' · 定位大本营'}
-                  onClick={() => {
-                    const h = own.find((e) => e.kind === 'hq')!
-                    focus(h)
-                    select([h.id])
-                  }}
+                  onClick={() => focusBase(p)}
                 >
                   <span>
                     <Soldier p={p} />
@@ -145,7 +144,7 @@ export function Match({ config, state, units, select, send, focus, build, place,
                   {pl.alive ? (
                     <>
                       <span>{pl.gold}</span>
-                      <span>{own.filter((e) => !building(e.kind)).length}</span>
+                      <span>{rows[p].army.length}</span>
                     </>
                   ) : (
                     <span className="dead">已淘汰</span>
@@ -166,13 +165,13 @@ export function Match({ config, state, units, select, send, focus, build, place,
             <img src={icon(single.kind, single.p)} alt="" />
             <div>
               <h3>
-                {stat(single.kind).name} <b style={{ color: colors[single.p] }}>P{single.p + 1}</b>
+                {defs[single.kind].name} <b style={{ color: colors[single.p] }}>P{single.p + 1}</b>
               </h3>
               <div className="hp">
-                <span style={{ width: (100 * single.hp) / defs[single.kind][2] + '%' }} />
+                <span style={{ width: (100 * single.hp) / defs[single.kind].hp + '%' }} />
               </div>
               <small>
-                生命值 {single.hp} / {defs[single.kind][2]}
+                生命值 {single.hp} / {defs[single.kind].hp}
               </small>
             </div>
           </div>
@@ -194,7 +193,10 @@ export function Match({ config, state, units, select, send, focus, build, place,
         {manual && factory && single ? (
           <section className="items">
             <h3>
-              生产部队 <small>队列 {single.queue.length} / 5</small>
+              生产部队{' '}
+              <small>
+                队列 {single.queue.length} / {QUEUE_LIMIT}
+              </small>
             </h3>
             <div>{factory.map(row)}</div>
             {single.queue.length > 0 && (
@@ -202,8 +204,8 @@ export function Match({ config, state, units, select, send, focus, build, place,
                 {single.queue.map((k, i) => (
                   <span key={i}>
                     {i > 0 && <ChevronRight size={14} />}
-                    {stat(k).name}
-                    {!i ? ' ' + Math.ceil(stat(k).seconds - single.work / 10) + 's' : ''}
+                    {defs[k].name}
+                    {!i ? ' ' + Math.ceil(defs[k].seconds - single.work / TICKS_PER_SECOND) + 's' : ''}
                   </span>
                 ))}
               </div>
@@ -228,6 +230,6 @@ export function Match({ config, state, units, select, send, focus, build, place,
           返回对局设置
         </button>
       </div>
-    </aside>
+    </>
   )
 }

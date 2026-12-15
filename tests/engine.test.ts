@@ -1,8 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generate, Paths } from '../src/game/map'
+import { runBuiltin } from '../src/ai/builtin'
+import { Paths } from '../src/game/pathfinding'
+import { generate, SEA_LANE } from '../src/game/map'
 import { Engine } from '../src/game/engine'
-import { W, H, distance, cell, idx, Tile, canEnter, defs, type Style } from '../src/game/model'
+import { defs } from '../src/game/catalog'
+import {
+  W,
+  H,
+  distance,
+  cell,
+  idx,
+  Tile,
+  canEnter,
+  TICKS_PER_SECOND,
+  QUEUE_LIMIT,
+  type Style,
+} from '../src/game/model'
 
 const game = (n = 4, seed = 427681, teams = n) =>
   new Engine({
@@ -14,7 +28,7 @@ const game = (n = 4, seed = 427681, teams = n) =>
       code: '',
     })),
   })
-test('seeds are reproducible, all starts joined by land', () => {
+test('seeded maps preserve the plains, connected starts and a continuous outer sea', () => {
   for (let i = 2; i <= 8; i++)
     for (let seed = 0; seed < 18; seed++) {
       const m = generate(seed, i),
@@ -22,15 +36,65 @@ test('seeds are reproducible, all starts joined by land', () => {
       const start = m.starts[0],
         f = paths.field('land', idx(start.x, start.y))
       assert.deepEqual(m, generate(seed, i))
-      assert.ok(m.tiles.filter((t) => t === Tile.Land).length > W * H * 0.78)
+      // Keep the previous 192 × 144 map's absolute minimum of open land.
+      assert.ok(m.tiles.filter((t) => t === Tile.Land).length > 192 * 144 * 0.78)
+      assert.ok(m.tiles.filter((t) => t === Tile.Water).length > W * H * 0.3)
+      const sea = paths.field('sea', 0)
+      assert.ok(SEA_LANE >= 10)
+      assert.ok(
+        m.tiles.every((tile, i) => {
+          const x = i % W,
+            y = Math.floor(i / W)
+          return Math.min(x, y, W - 1 - x, H - 1 - y) >= SEA_LANE || (tile === Tile.Water && sea[i] >= 0)
+        }),
+      )
 
       for (const p of m.starts) {
         assert.equal(m.tiles[idx(p.x, p.y)], Tile.Land)
         assert.ok(f[idx(p.x, p.y)] >= 0)
-        assert.ok(m.tiles.some((tile, i) => tile === Tile.Water && distance(cell(i), p) <= 17))
+        assert.ok(
+          m.tiles.some((tile, i) => tile === Tile.Water && sea[i] >= 0 && distance(cell(i), p) <= 17),
+        )
       }
     }
 })
+test('all three naval units can leave a coastal factory and sail a complete circuit', () => {
+  for (const kind of ['ship', 'cruiser', 'sub'] as const) {
+    const e = game(4)
+    const home = e.map.starts[0]
+    const ocean = new Paths(e.map).field('sea', 0)
+    const berth = e.map.tiles.findIndex(
+      (tile, i) => tile === Tile.Water && ocean[i] >= 0 && distance(cell(i), home) <= 17,
+    )
+    assert.ok(berth >= 0)
+    e.state.players[0].gold = 1000
+    e.order(0, { type: 'build', kind: 'port', ...cell(berth) })
+    const port = e.state.entities.at(-1)!
+    assert.equal(port.kind, 'port')
+    e.order(0, { type: 'train', kind, id: port.id })
+    for (let i = 0; i < defs[kind].seconds * TICKS_PER_SECOND; i++) e.step()
+    const unit = e.state.entities.at(-1)!
+    assert.equal(unit.kind, kind)
+    const inset = Math.floor(SEA_LANE / 2) + 0.5
+    const first = { x: inset, y: inset }
+    const route = [
+      first,
+      { x: W - inset, y: inset },
+      { x: W - inset, y: H - inset },
+      { x: inset, y: H - inset },
+      first,
+    ]
+    for (const goal of route) {
+      e.order(0, { type: 'move', ids: [unit.id], ...goal })
+      for (let step = 0; step < 2000 && distance(unit, goal) > 0.01; step++) {
+        e.step()
+        assert.ok(canEnter('sea', e.map.tiles[idx(unit.x, unit.y)]))
+      }
+      assert.ok(distance(unit, goal) < 0.01, kind + ' failed to reach ' + JSON.stringify(goal))
+    }
+  }
+})
+
 test('ownership, gold, friendly targets, production and bounds', () => {
   const e = game(4, 151, 2),
     st = e.state
@@ -48,6 +112,111 @@ test('ownership, gold, friendly targets, production and bounds', () => {
   assert.equal(st.entities.length, 25)
   assert.equal(u.x, x)
 })
+test('buildings can exceed the old per-kind caps across the map and every mine earns gold', () => {
+  const e = game(2)
+  const remote = e.map.starts[1]
+  const player = e.state.players[0]
+  player.gold = 10000
+  for (const dx of [-7, -4, -1, 2, 5, 8]) {
+    e.order(0, { type: 'build', kind: 'mine', x: remote.x + dx, y: remote.y - 5 })
+    e.order(0, { type: 'build', kind: 'factory', x: remote.x + dx, y: remote.y + 5 })
+  }
+  const own = e.state.entities.filter((u) => u.p === 0)
+  assert.equal(own.filter((u) => u.kind === 'mine').length, 7)
+  assert.equal(own.filter((u) => u.kind === 'factory').length, 7)
+  const balance = 10000 - 6 * (defs.mine.cost + defs.factory.cost)
+  assert.equal(player.gold, balance)
+  for (let i = 0; i < 10; i++) e.step()
+  assert.equal(player.gold, balance + 9 + 7 * 10)
+})
+
+test('global placement still checks terrain, map edges, occupied sites and cost', () => {
+  const e = game(2)
+  const { players, entities } = e.state
+  const land = { x: e.map.starts[1].x, y: e.map.starts[1].y - 5 }
+  const water = cell(e.map.tiles.indexOf(Tile.Water))
+  const rock = cell(e.map.tiles.indexOf(Tile.Rock))
+  assert.ok(rock.x >= 0)
+  const before = entities.length
+  for (const point of [water, rock, e.map.starts[1], { x: W, y: 0 }, { x: -1, y: 5 }]) {
+    e.order(0, { type: 'build', kind: 'mine', ...point })
+  }
+  e.order(0, { type: 'build', kind: 'port', ...land })
+  assert.equal(players[0].gold, 480)
+  players[0].gold = defs.mine.cost - 1
+  e.order(0, { type: 'build', kind: 'mine', ...land })
+  assert.equal(entities.length, before)
+  assert.equal(players[0].gold, defs.mine.cost - 1)
+})
+
+test('the built-in AI can expand beyond crowded starting terrain', () => {
+  const e = game(2)
+  e.config.slots[0].style = 'air'
+  const home = e.map.starts[0]
+  for (let i = 0; i < e.map.tiles.length; i++) {
+    if (distance(cell(i), home) < 20) e.map.tiles[i] = Tile.Rock
+  }
+  runBuiltin(e, 0)
+  const airfield = e.state.entities.find((u) => u.kind === 'airfield' && u.p === 0)
+  assert.ok(airfield && distance(airfield, home) >= 20)
+})
+
+test('factory capacity, costs and completion times agree with the catalog', () => {
+  const e = game(2)
+  const player = e.state.players[0]
+  const factory = e.state.entities.find((u) => u.p === 0 && u.kind === 'factory')!
+  const { cost, seconds, hp } = defs.tank
+  player.gold = cost * (QUEUE_LIMIT + 1)
+  for (let i = 0; i <= QUEUE_LIMIT; i++) {
+    e.order(0, { type: 'train', kind: 'tank', id: factory.id })
+  }
+  assert.equal(factory.queue.length, QUEUE_LIMIT)
+  assert.equal(player.gold, cost)
+  for (let i = 1; i < seconds * TICKS_PER_SECOND; i++) e.step()
+  assert.equal(factory.queue.length, QUEUE_LIMIT)
+  e.step()
+  const tank = e.state.entities.at(-1)!
+  assert.equal(tank.kind, 'tank')
+  assert.equal(tank.hp, hp)
+  assert.equal(factory.queue.length, QUEUE_LIMIT - 1)
+  assert.equal(factory.work, 0)
+  assert.equal(player.gold, cost + seconds * (defs.hq.income + defs.mine.income))
+})
+
+test('completion effects are emitted once for successful creation, even before the first step', () => {
+  const e = game(2)
+  const { state } = e
+  const home = e.map.starts[0]
+  assert.equal(state.fx.length, 0)
+  e.order(0, { type: 'build', kind: 'turret', ...home })
+  assert.equal(state.fx.length, 0)
+  const site = { x: home.x, y: home.y - 5 }
+  e.order(0, { type: 'build', kind: 'turret', ...site })
+  e.order(0, { type: 'build', kind: 'turret', ...site })
+  e.order(0, { type: 'build', kind: 'turret', x: home.x + 5, y: home.y - 5 })
+  assert.deepEqual(
+    state.fx.map((f) => [f.type, f.tick, f.id]),
+    [
+      ['construction', 0, 1],
+      ['construction', 0, 2],
+    ],
+  )
+  assert.equal(state.fx[0].x, state.entities.at(-2)!.x)
+  const factory = state.entities[1]
+  e.order(0, { type: 'train', id: factory.id, kind: 'tank' })
+  assert.equal(state.fx.length, 2)
+  for (let i = 0; i < 29; i++) e.step()
+  assert.equal(state.fx.length, 0)
+  e.step()
+  assert.deepEqual(
+    state.fx.map((f) => [f.type, f.tick, f.id]),
+    [['ready', 30, 3]],
+  )
+  assert.equal(state.fx[0].p, 0)
+  assert.ok(distance(state.fx[0], factory) < 4)
+  e.step()
+  assert.equal(state.fx.length, 1)
+})
 for (const [players, teams] of [
   [2, 2],
   [4, 4],
@@ -57,11 +226,11 @@ for (const [players, teams] of [
   test('AI match ' + players + ' players / ' + teams + ' teams', () => {
     const e = game(players, 427681, teams)
     for (let i = 0; i < 6000 && e.state.winner === null; i++) {
-      if (i % 10 === 0) e.config.slots.forEach((_, p) => e.bot(p))
+      if (i % TICKS_PER_SECOND === 0) e.config.slots.forEach((_, p) => runBuiltin(e, p))
       e.step()
-      if (i % 10 === 0)
+      if (i % TICKS_PER_SECOND === 0)
         for (const u of e.state.entities)
-          assert.ok(canEnter(defs[u.kind][8], e.map.tiles[idx(u.x, u.y)]))
+          assert.ok(canEnter(defs[u.kind].layer, e.map.tiles[idx(u.x, u.y)]))
     }
     console.log('ticks', e.state.tick, 'winner', e.state.winner, 'units left', e.state.entities.length)
     assert.notEqual(e.state.winner, null)
@@ -72,8 +241,7 @@ test('airfields and shipyards produce every unit type on valid terrain', () => {
     own = e.state.players[0],
     home = e.map.starts[0]
   const portCell = e.map.tiles.findIndex(
-    (tile, i) =>
-      tile === Tile.Water && Math.hypot((i % W) + 0.5 - home.x, Math.floor(i / W) + 0.5 - home.y) < 16,
+    (tile, i) => tile === Tile.Water && distance(cell(i), home) > 60,
   )
   assert.ok(portCell >= 0)
   own.gold = 8000
@@ -86,11 +254,16 @@ test('airfields and shipyards produce every unit type on valid terrain', () => {
     e.order(0, { type: 'train', id: port.id, kind })
   for (const kind of ['heli', 'bomber', 'jet'] as const) e.order(0, { type: 'train', id: air.id, kind })
   e.order(0, { type: 'train', id: factory.id, kind: 'heavy' })
-  for (let i = 0; i < 180; i++) e.step()
+  const produced = new Set<number>()
+  for (let i = 0; i < 180; i++) {
+    e.step()
+    for (const f of e.state.fx) if (f.type === 'ready') produced.add(f.id)
+  }
+  assert.equal(produced.size, 7)
   for (const kind of ['tank', 'heavy', 'heli', 'bomber', 'jet', 'ship', 'cruiser', 'sub'] as const) {
     const unit = e.state.entities.find((u) => u.kind === kind)!
     assert.ok(unit)
-    assert.ok(canEnter(defs[unit.kind][8], e.map.tiles[idx(unit.x, unit.y)]))
+    assert.ok(canEnter(defs[unit.kind].layer, e.map.tiles[idx(unit.x, unit.y)]))
   }
 })
 test('commands move a squad between bases while respecting terrain', () => {

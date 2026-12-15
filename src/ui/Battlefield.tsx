@@ -6,15 +6,29 @@ import {
   type Ref,
   type PointerEvent as ReactPointer,
 } from 'react'
-import { Dice5, Scan, Minus, Plus, Map as MapIcon, Check, Mouse, Move, ChevronDown } from 'lucide-react'
+import {
+  Dice5,
+  Scan,
+  Minus,
+  Plus,
+  Map as MapIcon,
+  Check,
+  Mouse,
+  Move,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react'
 import { gameAudio } from '../audio'
 import { MAX_ZOOM } from '../render/camera'
 import { World, type Frame } from '../render/world'
-import { building, distance, inside, type Entity, type Point, type Order, stat } from '../game/model'
+import { building, defs } from '../game/catalog'
+import { distance, inside, type Entity, type Point, type Order } from '../game/model'
 
 export type Camera = { focus: (p: Point) => void; reset: () => void }
 type Props = Frame & {
   ref: Ref<Camera>
+  sidebarOpen: boolean
+  toggleSidebar: () => void
   seed: (n: number) => void
   select: (ids: number[]) => void
   send: (o: Order) => void
@@ -31,6 +45,7 @@ export function Battlefield(props: Props) {
   const [editing, setEditing] = useState(false),
     [error, setError] = useState('')
   const { map, live, state, config, selected, select, build, send, cancel } = props
+  const sidebarLabel = props.sidebarOpen ? '折叠侧栏' : '展开侧栏'
   const manual = live && !config.watch && state.players[0].alive
   useImperativeHandle(props.ref, () => ({
     focus(p) {
@@ -222,6 +237,21 @@ export function Battlefield(props: Props) {
           )
         }}
       />
+      <button
+        type="button"
+        className="sidebar-toggle glass"
+        aria-controls="sidebar"
+        aria-expanded={props.sidebarOpen}
+        aria-label={sidebarLabel}
+        title={sidebarLabel}
+        onMouseDown={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (e.code === 'Space') e.stopPropagation()
+        }}
+        onClick={props.toggleSidebar}
+      >
+        <ChevronRight size={19} strokeWidth={2.5} aria-hidden="true" />
+      </button>
       {error && <div className="map-error">战场载入失败 · {error}</div>}
       {!live && (
         <div className="seed-bar glass">
@@ -308,7 +338,7 @@ export function Battlefield(props: Props) {
       )}
       {live && (state.notice || build) && (
         <div className="toast glass">
-          {state.notice || (build && '点击放置' + stat(build).name + ' · 右键取消')}
+          {state.notice || (build && '点击放置' + defs[build].name + ' · 右键取消')}
         </div>
       )}
     </main>

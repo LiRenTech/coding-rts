@@ -1,4 +1,5 @@
-import { clamp, type Kind } from './model'
+import type { Kind } from './catalog'
+import { clamp } from './model'
 
 export const rotatingTop = (kind: Kind) =>
   kind === 'tank' ||

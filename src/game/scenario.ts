@@ -1,0 +1,44 @@
+import { generate } from './map'
+import { building, defs, type Kind } from './catalog'
+import { W, H, type Entity, type Point, type State } from './model'
+
+export function createEntity(id: number, p: number, kind: Kind, pos: Point): Entity {
+  return {
+    id,
+    p,
+    kind,
+    x: pos.x,
+    y: pos.y,
+    hp: defs[kind].hp,
+    angle: pos.x < W / 2 ? 0 : Math.PI,
+    aim: building(kind) ? -Math.PI / 2 : pos.x < W / 2 ? 0 : Math.PI,
+    queue: [],
+    work: 0,
+  }
+}
+
+// The lobby preview and the simulation start from the same deterministic scene.
+export function createScenario(seed: number, playerCount: number) {
+  const map = generate(seed, playerCount)
+  const state: State = {
+    tick: 0,
+    entities: [],
+    fx: [],
+    winner: null,
+    notice: '',
+    players: map.starts.map(() => ({ gold: 480, kills: 0, alive: true })),
+  }
+  const add = (p: number, kind: Kind, pos: Point) => {
+    state.entities.push(createEntity(state.entities.length + 1, p, kind, pos))
+  }
+  map.starts.forEach(({ x, y }, p) => {
+    const sign = x < W / 2 ? 1 : -1,
+      side = y < H / 2 ? 1 : -1
+    add(p, 'hq', { x, y })
+    add(p, 'factory', { x: x + 3.7 * sign, y: y + 0.25 * side })
+    add(p, 'mine', { x: x - 3.45 * sign, y: y + 1 * side })
+    for (const dx of [-1.5, 0.5, 2.5])
+      add(p, 'tank', { x: x + dx * sign, y: y + (3.2 - Math.abs(dx) * 0.14) })
+  })
+  return { map, state }
+}
