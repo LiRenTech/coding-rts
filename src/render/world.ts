@@ -288,29 +288,28 @@ export class World {
     }
     this.redraw = true
   }
-  private drawTowerRanges(selected: Set<number>) {
+  private drawAttackRange(pos: Point, range: number, owner: number) {
+    if (range <= 0) return
     const c = this.hud
+    const { x, y } = this.screen(pos)
+    const radius = range * this.size
+    // A circle can extend on screen from an off-screen building.
+    if (x + radius < 0 || y + radius < 0 || x - radius > this.width || y - radius > this.height) return
+    c.save()
+    c.beginPath()
+    c.arc(x, y, radius, 0, 2 * Math.PI)
+    c.strokeStyle = colors[owner]
+    c.lineWidth = 2
+    c.stroke()
+    c.restore()
+  }
+  private drawTowerRanges(selected: Set<number>) {
     for (const id of selected) {
       const tower = this.tokens.get(id)?.to
       if (!tower) continue
       const range = visibleTowerRange(this.frame.config, tower)
       if (!range) continue
-      const { x, y } = this.screen(tower)
-      const radius = range * this.size
-      // Draw before sprite culling: a circle can extend on screen from an off-screen tower.
-      if (x + radius < 0 || y + radius < 0 || x - radius > this.width || y - radius > this.height)
-        continue
-      const color = colors[tower.p]
-      c.beginPath()
-      c.arc(x, y, radius, 0, 2 * Math.PI)
-      c.fillStyle = color + '1c'
-      c.fill()
-      c.strokeStyle = '#08162799'
-      c.lineWidth = 4
-      c.stroke()
-      c.strokeStyle = color
-      c.lineWidth = 2
-      c.stroke()
+      this.drawAttackRange(tower, range, tower.p)
     }
   }
   private draw = () => {
@@ -511,6 +510,7 @@ export class World {
         const snap = cell(idx(p.x, p.y)),
           pt = this.screen(snap)
         placementError = placement(this.frame, 0, build, snap)
+        this.drawAttackRange(snap, defs[build].range, 0)
         const sprite = this.texture(build, 0).source.resource
         const size = sprite.width * this.view.zoom * spriteScale(build)
         c.save()
