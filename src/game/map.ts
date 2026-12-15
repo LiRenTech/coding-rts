@@ -33,116 +33,127 @@ export function noise(seed: number) {
     )
   }
 }
-function startingPoints(n: number, r: () => number): Point[] {
-  const corners = [
-    [13, 12],
-    [50, 35],
-    [50, 12],
-    [13, 35],
+// Every base has a wide landing area and a nearby shore. A cove reaches in
+// from the closest map edge without interrupting the main navigation channel.
+function startingPoints(count: number, random: () => number): Point[] {
+  const spots = [
+    [37, 23],
+    [154, 120],
+    [154, 23],
+    [37, 120],
   ]
-  let spots = corners
-  if (n === 3)
-    spots = [
-      [12, 15],
-      [49, 13],
-      [32, 36],
-    ]
-  if (n === 5)
-    spots = [
-      [11, 11],
-      [50, 35],
-      [50, 11],
-      [12, 35],
-      [31, 23],
-    ]
-  if (n >= 6)
-    spots = [
-      [11, 10],
-      [52, 37],
-      [52, 10],
-      [11, 37],
-      [31, 9],
-      [32, 38],
-      [9, 24],
-      [54, 23],
-    ]
+  if (count === 3) spots.splice(1, 2, [154, 23], [87, 120])
+  if (count === 5) spots.push([22, 72])
+  if (count >= 6) spots.push([92, 22], [99, 121], [22, 72], [169, 72])
   return spots
-    .slice(0, n)
-    .map(([x, y]) => ({ x: x + Math.floor(r() * 3) - 0.5, y: y + Math.floor(r() * 3) - 0.5 }))
+    .slice(0, count)
+    .map(([x, y]) => ({ x: x + Math.floor(random() * 7) - 2.5, y: y + Math.floor(random() * 5) - 1.5 }))
 }
-
-// The two banks follow a warped channel. High-frequency noise only perturbs the edges.
 export function generate(seed: number, count: number): Terrain {
   const r = rng(seed),
     n = noise(seed + 763),
     starts = startingPoints(count, r)
   const tiles = new Uint8Array(W * H)
-  const phase = r() * 6.28,
-    bend = 4 + 3 * r(),
-    direction = r() < 0.5 ? 1 : -1
+  const phase = r() * Math.PI * 2
   const river = (y: number) =>
-    32 +
-    direction * (Math.sin(y * 0.17 + phase) * bend + Math.sin(y * 0.35 + phase) * 1.8 + (y - 24) * 0.17)
-  const heights = new Float32Array(W * H)
-  for (let i = 0; i < tiles.length; i++) {
-    const pos = cell(i),
-      { x, y } = pos
-    const d = Math.min(...starts.map((s) => distance(s, pos)))
-    const edge = Math.min(x, W - x, y, H - y)
-    const hill = n(x / 7, y / 6) * 0.7 + n(x / 3, y / 3) * 0.28 + n(x * 0.77, y * 0.77) * 0.15
-    const coast = edge - 2.8 + 5 * n(x / 10 + 52, y / 10) + 2.8 * n(x / 4 + 1, y / 4) + 0.65 * n(x, y)
-    const channel =
-      Math.abs(x - river(y)) -
-      (2.25 + 1.8 * n(y / 9, 20) + 0.75 * n(x / 2, y / 2) + 2.7 * Math.max(0, n(x / 8, y / 7 + 13)))
-    const lake = 4.5 + 8 * n(x / 10 + 33, y / 10 + 47) + 2 * n(x / 4, y / 4)
-    heights[i] = Math.min(coast, channel, lake)
-    if (d < 5.6 || (d < 7.8 && d < 6.7 + n(x * 0.4, y * 0.4))) continue
-    if (heights[i] < 0) tiles[i] = Tile.Water
-    else if (hill > 0.34 && heights[i] > 0.85) tiles[i] = Tile.Rock
-  }
-  // Crossings keep naval routes open underneath. Add a beach on either bank.
-  for (const y of [10 + Math.floor(r() * 5), 31 + Math.floor(r() * 6)]) {
-    const x = Math.floor(river(y))
-    for (const dir of [-1, 1]) {
-      for (let j = 0; j < 11; j++) {
-        const i = idx(x + j * dir, y)
-        if (tiles[i] !== Tile.Water && j > 0) {
-          tiles[i] = Tile.Land
+    W / 2 + Math.sin(phase + y * 0.055) * 12 + Math.sin(phase + y * 0.12) * 3.2 + n(y / 14, 80) * 3.5
+  const coves = starts.map(({ x, y }) => {
+    const side = Math.min(x, W - x) < Math.min(y, H - y)
+    return {
+      x: side ? (x < W / 2 ? 0 : W) : x,
+      y: side ? y : y < H / 2 ? 0 : H,
+      rx: side ? Math.min(x, W - x) - 12 : 7,
+      ry: side ? 7 : Math.min(y, H - y) - 12,
+    }
+  })
+  for (let y = 0; y < H; y++) {
+    const axis = river(y)
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x
+      let near = Infinity
+      for (const s of starts) near = Math.min(near, (x + 0.5 - s.x) ** 2 + (y + 0.5 - s.y) ** 2)
+      if (near < (10.7 + n(x / 4, y / 4)) ** 2) continue
+      const warp = n(x / 11 + 52, y / 11) * 3 + n(x / 4, y / 4) * 1.3 + n(x / 2 + 52, y / 2) * 0.4
+      const shore = Math.min(x, W - x - 1, y, H - y - 1) - 2.3 + warp
+      let cove = false
+      for (const b of coves) {
+        if (((x - b.x) / b.rx) ** 2 + ((y - b.y) / b.ry) ** 2 < 1 + warp * 0.11) {
+          cove = true
           break
         }
-        tiles[i] = Tile.Bridge
       }
+      const width =
+        3.3 + 1.7 * n(y / 15, 20) + 0.55 * n(x / 3, y / 3) + 3.8 * Math.max(0, n(x / 12, y / 12 + 13))
+      const channel = Math.abs(x - axis) - width
+      const pond = n(x / 16 + 33, y / 15 + 47) + n(x / 6 + 6, y / 6) * 0.27
+      if (shore < 0 || cove || channel < 0 || pond < -0.87) {
+        tiles[i] = Tile.Water
+        continue
+      }
+      const hill = n(x / 13, y / 10) * 0.72 + n(x / 5, y / 5) * 0.24 + n(x / 2, y / 2) * 0.12
+      if (near > 15 ** 2 && hill > 0.52 && shore > 1.5 && channel > 2) tiles[i] = Tile.Rock
     }
   }
-  // A least-cost route connects isolated starts while preserving rivers and ridges.
-  for (let s = 1; s < count; s++) {
-    const a = idx(starts[0].x, starts[0].y),
-      b = idx(starts[s].x, starts[s].y)
-    const costs = new Float32Array(W * H).fill(Infinity),
-      prev = new Int32Array(W * H).fill(-1)
-    const open = [a]
-    costs[a] = 0
-    while (open.length) {
-      let best = 0
-      for (let k = 1; k < open.length; k++) if (costs[open[k]] < costs[open[best]]) best = k
-      const i = open[best]
-      open[best] = open[open.length - 1]
-      open.pop()
-      if (i === b) break
-      for (const j of neighbors(i)) {
-        const c = costs[i] + (tiles[j] === Tile.Water ? 45 : tiles[j] === Tile.Rock ? 20 : 1)
-        if (c >= costs[j]) continue
-        if (!Number.isFinite(costs[j])) open.push(j)
-        costs[j] = c
-        prev[j] = i
+  // Place a two-lane crossing on a narrow stretch of each quarter of the river.
+  for (const y0 of [21, 54, 88, 122]) {
+    let best = Infinity,
+      crossing = 0
+    for (let y = y0 - 7; y <= y0 + 7; y++) {
+      const x = Math.round(river(y))
+      if (tiles[y * W + x] !== Tile.Water || tiles[(y + 1) * W + x] !== Tile.Water) continue
+      let l = x,
+        h = x
+      while (l > 0 && tiles[y * W + l] === Tile.Water) l--
+      while (h < W - 1 && tiles[y * W + h] === Tile.Water) h++
+      const score = h - l + Math.abs(y - y0) * 0.4
+      if (score < best) {
+        best = score
+        crossing = y
       }
     }
-    for (let j = b; j !== a; j = prev[j]) {
-      if (tiles[j] === Tile.Rock) tiles[j] = Tile.Land
-      if (tiles[j] === Tile.Water) tiles[j] = Tile.Bridge
+    if (!crossing) continue
+    for (const y of [crossing, crossing + 1]) {
+      const x = Math.round(river(crossing))
+      for (const dir of [-1, 1])
+        for (let j = dir === 1 ? 1 : 0; j < 23; j++) {
+          const i = idx(x + dir * j, y)
+          if (tiles[i] !== Tile.Water) {
+            tiles[i] = Tile.Land
+            break
+          }
+          tiles[i] = Tile.Bridge
+        }
     }
   }
-  return { tiles, starts, seed }
+  const map = { tiles, starts, seed }
+  // A single flood fill handles the normal case. For an isolated spawn, carve
+  // the shortest connector to the already reachable region, then recheck.
+  const origin = idx(starts[0].x, starts[0].y)
+  let land = new Paths(map).field('land', origin)
+  for (const start of starts.slice(1)) {
+    const src = idx(start.x, start.y)
+    if (land[src] >= 0) continue
+    const parent = new Int32Array(W * H).fill(-1),
+      queue = [src]
+    parent[src] = src
+    for (let head = 0; head < queue.length; head++) {
+      const i = queue[head]
+      if (land[i] >= 0) {
+        for (let j = i; j !== src; j = parent[j]) {
+          if (tiles[j] === Tile.Water) tiles[j] = Tile.Bridge
+          if (tiles[j] === Tile.Rock) tiles[j] = Tile.Land
+        }
+        break
+      }
+      for (const j of neighbors(i))
+        if (parent[j] < 0) {
+          parent[j] = i
+          queue.push(j)
+        }
+    }
+    land = new Paths(map).field('land', origin)
+  }
+  return map
 }
 export function neighbors(i: number) {
   const a: number[] = []
@@ -162,20 +173,22 @@ export class Paths {
     let field = this.cache.get(key)
     if (field) return field
     field = new Int16Array(W * H).fill(-1)
-    const q = new Int16Array(W * H)
+    const q = new Int32Array(W * H)
     let start = 0,
       end = 0
     q[end++] = dest
     field[dest] = 0
     while (start < end) {
       const i = q[start++]
-      for (const j of neighbors(i)) {
+      for (const delta of [-W, 1, W, -1]) {
+        const j = i + delta
+        if ((delta === 1 && i % W === W - 1) || (delta === -1 && i % W === 0)) continue
         if (field[j] !== -1 || !canEnter(layer, this.map.tiles[j])) continue
         field[j] = field[i] + 1
         q[end++] = j
       }
     }
-    if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value!)
+    if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!)
     this.cache.set(key, field)
     return field
   }

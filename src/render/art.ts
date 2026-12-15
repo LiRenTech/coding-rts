@@ -1,7 +1,8 @@
 import { colors, building, type Kind } from '../game/model'
 import { canvas, rect, poly } from './ground'
 
-export function art(kind: Kind, p: number) {
+export type LayerArt = 'whole' | 'body' | 'top'
+export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
   const large = building(kind)
   const c = canvas(large ? 64 : 36, large ? 64 : 36)
   const paint = colors[p]
@@ -128,6 +129,8 @@ export function art(kind: Kind, p: number) {
       for (const x of [-5, 3]) b(x, 5, 2, 10, light)
     } else {
       panel(-12, -10, 24, 20, mid, dk, hi)
+      if (part === 'body') return c.canvas
+      if (part === 'top') c.clearRect(-32, -34, 64, 64)
       panel(-9, -12, 18, 15, steel, dark, light)
       for (const x of kind === 'cannon' ? [0] : [-4, 4]) {
         b(x - 2, -24, 5, 18)
@@ -152,6 +155,8 @@ export function art(kind: Kind, p: number) {
     panel(-s, -s + 3, s * 2, s * 2 - 7, mid, dk, hi)
     b(2 - s, 3 - s, 3, s * 2 - 6, dk)
     for (let y = 5 - s; y < s - 3; y += 3) b(2 - s, y, 3, 1, dark)
+    if (part === 'body') return c.canvas
+    if (part === 'top') c.clearRect(-18, -18, 36, 36)
     for (const y of kind === 'heavy' ? [-3, 1] : [-1]) {
       b(0, y - 1, 16, 4)
       b(1, y, 14, 2, light)
@@ -167,9 +172,16 @@ export function art(kind: Kind, p: number) {
     panel(-5, -6, 16, 12, paint, dk, hi)
     b(5, -4, 5, 8, dark)
     b(7, -3, 2, 5, '#96eff8')
-    b(0, -15, 2, 30, '#142c37bb')
-    b(-14, -1, 30, 2, '#142c37bb')
-    b(-1, -2, 4, 4, light)
+    if (part === 'body') return c.canvas
+    if (part === 'top') c.clearRect(-18, -18, 36, 36)
+    for (let i = 0; i < 4; i++) {
+      c.rotate(Math.PI / 2)
+      b(0, -1, 16, 2, '#112933d6')
+      b(6, 1, 8, 1, '#172a374d')
+      b(13, -1, 2, 2, '#ffdd78dc')
+    }
+    b(-2, -2, 4, 4, ink)
+    b(-1, -1, 2, 2, light)
   } else if (kind === 'bomber' || kind === 'jet') {
     shape(ink, -13, -12, -4, -6, 2, -6, 15, 0, 2, 7, -5, 7, -13, 12, -9, 0)
     shape(steel, -6, -15, 8, -1, 8, 1, -6, 16, -5, 4, -11, 1, -11, -1, -5, -4)
@@ -183,11 +195,74 @@ export function art(kind: Kind, p: number) {
     shape(steel, -14, -5, 6, -5, 15, 0, 6, 6, -14, 6)
     b(-12, -4, 18, 8, mid)
     b(-13, -4, 2, 8, hi)
+    if (part === 'body') return c.canvas
+    if (part === 'top') c.clearRect(-18, -18, 36, 36)
     panel(-5, -4, 10, 7, paint, dk, hi)
     if (kind !== 'sub') {
       b(4, -1, 10, 3, dark)
       b(5, -1, 8, 1, white)
     }
+  }
+  return c.canvas
+}
+
+// Compact symbols have an opaque outline for legibility on both water and grass.
+export function strategicIcon(k: Kind, p: number) {
+  const c = canvas(32, 32),
+    ink = '#102333',
+    team = colors[p]
+  c.translate(16, 16)
+  function shape(coords: number[], color = team) {
+    c.beginPath()
+    c.moveTo(coords[0], coords[1])
+    for (let i = 2; i < coords.length; i += 2) c.lineTo(coords[i], coords[i + 1])
+    c.closePath()
+    c.lineJoin = 'round'
+    c.strokeStyle = ink
+    c.lineWidth = 5
+    c.stroke()
+    c.fillStyle = color
+    c.fill()
+  }
+  switch (k) {
+    case 'hq':
+      shape([-13, -7, 0, -13, 13, -7, 13, 8, 0, 14, -13, 8])
+      for (const y of [-5, 2]) poly(c, ink, [-8, y, 0, y - 4, 8, y, 8, y + 4, 0, y, -8, y + 4])
+      break
+    case 'mine':
+      shape([-12, 0, 0, -12, 12, 0, 0, 12], '#ffce45')
+      rect(c, '#fff6b5', -5, -5, 7, 5)
+      break
+    case 'factory':
+    case 'airfield':
+    case 'port':
+      shape([-12, -11, 12, -11, 12, 11, -12, 11])
+      if (k === 'factory') {
+        for (const x of [-7, -1, 5]) rect(c, ink, x, -6, 3, 12)
+      } else if (k === 'airfield') {
+        rect(c, ink, -8, -7, 4, 14)
+        rect(c, ink, 4, -7, 4, 14)
+        rect(c, ink, -6, -2, 12, 4)
+      } else poly(c, ink, [-9, 0, 0, 5, 9, 0, 7, 5, 0, 8, -7, 5])
+      break
+    case 'heli':
+    case 'jet':
+    case 'bomber':
+      shape([0, -13, 13, 10, 0, 5, -13, 10])
+      break
+    case 'ship':
+    case 'sub':
+    case 'cruiser':
+      shape([-13, -3, -5, -3, -5, -10, 5, -10, 5, -3, 13, -3, 7, 8, -7, 8])
+      break
+    case 'tank':
+    case 'heavy':
+      shape([-12, -8, 12, -8, 12, 8, -12, 8])
+      if (k === 'heavy') rect(c, ink, -6, -3, 12, 6)
+      break
+    default:
+      shape([0, -13, 13, 0, 0, 13, -13, 0])
+      rect(c, ink, -4, -4, 8, 8)
   }
   return c.canvas
 }

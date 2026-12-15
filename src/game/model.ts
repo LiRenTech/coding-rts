@@ -1,5 +1,5 @@
-export const W = 64,
-  H = 48
+export const W = 192,
+  H = 144
 export const colors = [
   '#52acff',
   '#ff6763',
@@ -71,6 +71,7 @@ export type Entity = Point & {
   kind: Kind
   hp: number
   angle: number
+  aim: number
   queue: Kind[]
   work: number
 }

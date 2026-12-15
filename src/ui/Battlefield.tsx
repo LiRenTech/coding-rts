@@ -7,6 +7,8 @@ import {
   type PointerEvent as ReactPointer,
 } from 'react'
 import { Dice5, Scan, Minus, Plus, Map as MapIcon, Check, Mouse, Move, ChevronDown } from 'lucide-react'
+import { gameAudio } from '../audio'
+import { MAX_ZOOM } from '../render/camera'
 import { World, type Frame } from '../render/world'
 import { building, distance, inside, type Entity, type Point, type Order, stat } from '../game/model'
 
@@ -23,31 +25,37 @@ export function Battlefield(props: Props) {
     view = useRef<World | null>(null)
   const lastClick = useRef({ id: -1, at: 0 })
   const press = useRef<{ at: Point; last: Point; pan: boolean; touch: boolean } | null>(null)
-  const [zoom, setZoom] = useState(1),
-    [editing, setEditing] = useState(false),
+  const zoomLabel = useRef<HTMLElement>(null),
+    minus = useRef<HTMLButtonElement>(null),
+    plus = useRef<HTMLButtonElement>(null)
+  const [editing, setEditing] = useState(false),
     [error, setError] = useState('')
   const { map, live, state, config, selected, select, build, send, cancel } = props
   const manual = live && !config.watch && state.players[0].alive
   useImperativeHandle(props.ref, () => ({
     focus(p) {
       view.current?.focus(p)
-      setZoom(2)
     },
     reset() {
       view.current?.reset()
-      setZoom(1)
     },
   }))
   useEffect(() => {
     const el = host.current!,
-      v = new World(el)
+      v = new World(el, (view) => {
+        const { zoom, min } = view
+        gameAudio.setView(view)
+        if (zoomLabel.current) zoomLabel.current.textContent = Math.round(zoom * 100) + '%'
+        if (minus.current) minus.current.disabled = zoom <= min + 0.0001
+        if (plus.current) plus.current.disabled = zoom >= MAX_ZOOM
+      })
     view.current = v
     v.init().catch((e) => setError(e.message))
     function wheel(e: WheelEvent) {
       e.preventDefault()
       const b = el.getBoundingClientRect()
-      v.camera(v.zoom * Math.exp(-e.deltaY * 0.0018), { x: e.clientX - b.left, y: e.clientY - b.top })
-      setZoom(v.zoom)
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? b.height : 1)
+      v.camera(v.zoom * Math.exp(-delta * 0.0022), { x: e.clientX - b.left, y: e.clientY - b.top })
     }
     function key(e: KeyboardEvent) {
       if (document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return
@@ -71,7 +79,6 @@ export function Battlefield(props: Props) {
           break
         case 'home':
           v.reset()
-          setZoom(1)
           break
       }
     }
@@ -88,9 +95,8 @@ export function Battlefield(props: Props) {
     view.current?.update(props)
   }, [props])
   useEffect(() => {
-    setZoom(1)
     setEditing(false)
-    view.current?.reset()
+    view.current?.start(live && !config.watch, map)
   }, [map, live])
   const local = (e: ReactPointer) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -100,10 +106,11 @@ export function Battlefield(props: Props) {
     if (e.button === 2) return
     e.currentTarget.setPointerCapture(e.pointerId)
     const at = local(e)
+    const pos = view.current!.position(at)
     press.current = {
       at,
       last: at,
-      pan: !manual || e.button === 1 || e.altKey || e.pointerType === 'touch',
+      pan: !manual || !inside(pos.x, pos.y) || e.button === 1 || e.altKey || e.pointerType === 'touch',
       touch: e.pointerType === 'touch',
     }
   }
@@ -120,10 +127,12 @@ export function Battlefield(props: Props) {
     if (build || a) v.refresh()
   }
   function pick(pos: Point) {
+    if (!inside(pos.x, pos.y)) return
     let best = Infinity,
       hit: Entity | undefined
     for (const u of state.entities) {
-      const d = distance(pos, u) / (building(u.kind) ? (u.kind === 'hq' ? 2 : 1.65) : 1)
+      const radius = building(u.kind) ? (u.kind === 'hq' ? 2 : 1.65) : 1
+      const d = distance(pos, u) / Math.max(radius, 5 / (view.current?.view.size ?? 16))
       if (d < 1.05 && d < best) {
         best = d
         hit = u
@@ -261,21 +270,19 @@ export function Battlefield(props: Props) {
       <div className="zoom glass">
         <button
           title="缩小"
-          disabled={zoom <= 1}
+          ref={minus}
           onClick={() => {
-            view.current!.camera(zoom / 1.25)
-            setZoom(view.current!.zoom)
+            view.current!.camera(view.current!.zoom / 1.35)
           }}
         >
           <Minus size={17} />
         </button>
-        <b>{Math.round(zoom * 100)}%</b>
+        <b ref={zoomLabel} aria-label="当前倍率" />
         <button
           title="放大"
-          disabled={zoom >= 4}
+          ref={plus}
           onClick={() => {
-            view.current!.camera(zoom * 1.25)
-            setZoom(view.current!.zoom)
+            view.current!.camera(view.current!.zoom * 1.35)
           }}
         >
           <Plus size={17} />
@@ -285,7 +292,6 @@ export function Battlefield(props: Props) {
           title="全图视角 (Home)"
           onClick={() => {
             view.current!.reset()
-            setZoom(1)
           }}
         >
           <Scan size={17} />

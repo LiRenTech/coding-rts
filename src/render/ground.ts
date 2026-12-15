@@ -10,7 +10,7 @@ export function canvas(w: number, h: number) {
   c.imageSmoothingEnabled = false
   return c
 }
-export type Ctx = CanvasRenderingContext2D
+export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 export function rect(c: Ctx, color: string, x: number, y: number, w: number, h: number) {
   c.fillStyle = color
   c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h))
@@ -165,10 +165,12 @@ function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolea
   }
   c.restore()
 }
-export function paintGround(map: Terrain) {
-  const w = W * S,
-    h = H * S,
-    c = canvas(w, h),
+export const OVERVIEW_PITCH = 6
+export function paintGround(map: Terrain, c: Ctx, pitch = S) {
+  const w = W * pitch,
+    h = H * pitch,
+    scale = pitch / S,
+    compact = pitch < S,
     n = noise(map.seed + 645),
     r = rng(map.seed + 234)
   const { tiles, starts } = map
@@ -197,8 +199,8 @@ export function paintGround(map: Terrain) {
   ].map(color)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const u = x / S - 0.5,
-        v = y / S - 0.5,
+      const u = x / pitch - 0.5,
+        v = y / pitch - 0.5,
         i = Math.floor(u),
         j = Math.floor(v),
         dx = u - i,
@@ -233,9 +235,9 @@ export function paintGround(map: Terrain) {
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const i = y * w + x,
-        d = dist[i] / 3,
-        a = n(x / 78, y / 78),
-        b = n(x / 25, y / 25),
+        d = dist[i] / (3 * scale),
+        a = n(x / (scale * 116), y / (scale * 116)),
+        b = n(x / (scale * 40), y / (scale * 40)),
         fine = n(x / 6, y / 6)
       if (mask[i]) {
         const g = clamp(Math.floor(3.85 + a * 2.3 + b * 1.3 + fine * 0.6 + r() * 0.34), 0, 7)
@@ -268,13 +270,17 @@ export function paintGround(map: Terrain) {
                       : depth < 46
                         ? 1
                         : 0
-        data[i] = mask[i - 2 * w]
-          ? beach[6]
-          : mask[i - 3 * w]
-            ? beach[7]
-            : mask[i - 4 * w] || depth < 0.35
-              ? beach[8]
-              : sea[q]
+        data[i] = compact
+          ? depth < 1.7
+            ? beach[8]
+            : sea[q]
+          : mask[i - 2 * w]
+            ? beach[6]
+            : mask[i - 3 * w]
+              ? beach[7]
+              : mask[i - 4 * w] || depth < 0.35
+                ? beach[8]
+                : sea[q]
       }
     }
   c.putImageData(pixels, 0, 0)
@@ -297,10 +303,17 @@ export function paintGround(map: Terrain) {
       }
     }
   }
+  c.save()
+  c.scale(scale, scale)
   for (let i = 0; i < tiles.length; i++)
     if (tiles[i] === Tile.Bridge) {
       const { x, y } = cell(i)
-      bridge(c, x * S, y * S, water(i + 1) || water(i - 1), !water(i - 1), !water(i + 1))
+      const horizontal = tiles[i - 1] === Tile.Bridge || tiles[i + 1] === Tile.Bridge
+      if (compact) {
+        rect(c, '#544937', x * S - 8, y * S - 8, 16, 16)
+        rect(c, '#e6b66b', x * S - 8, y * S - 5, 16, 10)
+        rect(c, '#9d7343', x * S - 5, y * S - 5, 3, 10)
+      } else bridge(c, x * S, y * S, horizontal, !water(i - 1), !water(i + 1))
     }
   // Draw small groves and peaks back to front.
   for (let row = 0; row < H; row++)
@@ -310,15 +323,36 @@ export function paintGround(map: Terrain) {
         x = pos.x * S,
         y = pos.y * S
       if (tiles[i] === Tile.Rock) {
+        if (compact) {
+          const a = x + Math.round(r() * 8 - 4),
+            b = y + Math.round(r() * 6 - 3),
+            h = 12 + Math.round(r() * 12)
+          poly(c, '#42584b', [a - 15, b + 7, a - 2, b - h, a + 3, b - h, a + 15, b + 7])
+          poly(c, '#75837a', [a - 13, b + 4, a, b - h + 1, a + 11, b + 4])
+          poly(c, '#a3ab9c', [a - 11, b + 4, a, b - h, a + 2, b + 3])
+          poly(c, '#e1e3c5', [a - 7, b - h + 9, a, b - h, a + 5, b - h + 7, a, b - h + 5])
+          continue
+        }
         peak(c, x - 3, y + 3, r)
         if (r() < 0.38) peak(c, x + 6, y + 9, r)
       } else if (
         tiles[i] === Tile.Land &&
-        dist[y * w + x] > 25 &&
-        starts.every((s) => distance(pos, s) > 5.3)
+        dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] > 25 * scale &&
+        starts.every((s) => distance(pos, s) > 10.4)
       ) {
-        const density = n(col * 0.19 + 8, row * 0.19 + 9) + 0.34 * n(col * 0.41, row * 0.41)
-        const count = density > 0.45 ? 3 : density > 0.28 ? 2 : r() < 0.042 ? 1 : 0
+        const density = n(col * 0.105 + 8, row * 0.105 + 9) + 0.28 * n(col * 0.31, row * 0.31)
+        const count = density > 0.75 ? 3 : density > 0.59 ? 2 : r() < 0.009 ? 1 : 0
+        if (compact) {
+          if (count > 0) {
+            for (let j = 0; j < count; j++) {
+              const a = x + Math.round(r() * 12 - 6),
+                b = y + j * 5 - 6
+              poly(c, '#23573c', [a - 7, b + 6, a, b - 10, a + 8, b + 6])
+              poly(c, r() < 0.45 ? '#398040' : '#4a8942', [a - 6, b + 2, a, b - 10, a + 1, b + 1])
+            }
+          }
+          continue
+        }
         for (let j = 0; j < count; j++) pine(c, Math.round(x + r() * 16 - 8), y + j * 5 - 3, r)
         if (!count && r() < 0.032) {
           rect(c, '#495f3c', x, y, 5, 3)
@@ -327,5 +361,5 @@ export function paintGround(map: Terrain) {
         }
       }
     }
-  return c.canvas
+  c.restore()
 }

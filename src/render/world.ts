@@ -1,6 +1,10 @@
+import 'pixi.js/prepare'
 import { Application, Container, Sprite, Texture } from 'pixi.js'
-import { art } from './art'
-import { paintGround, S, canvas } from './ground'
+import { rotatingTop, interpolateAngle } from '../game/angles'
+import { Viewport } from './camera'
+import { Waves } from './waves'
+import { art, strategicIcon, type LayerArt } from './art'
+import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
 import {
   W,
   H,
@@ -30,32 +34,52 @@ export type Frame = {
   build?: Kind
   speed: number
 }
-type Piece = { unit: Sprite; shadow: Sprite; from: Point; to: Point }
+type Piece = { unit: Sprite; shadow: Sprite; top?: Sprite; icon: Sprite; from: Entity; to: Entity }
 export class World {
   app = new Application()
   world = new Container()
+  readonly view = new Viewport()
   private ground = new Sprite()
+  private closeGround = new Sprite()
+  private overview?: Texture
+  private detail?: Texture
+  private painter?: Worker
+  private waves = new Waves()
   private shadows = new Container()
   private pieces = new Container()
+  private symbols = new Container()
   private tokens = new Map<number, Piece>()
   private textures = new Map<string, Texture>()
   private hud = canvas(1, 1)
   private resizeObserver?: ResizeObserver
   private ratio = 1
-  private size = 1
-  private width = 1
-  private height = 1
-  private center: Point = { x: W / 2, y: H / 2 }
   private frame!: Frame
   private changed = 0
   private redraw = true
   private stopped = false
   private raf = 0
-  zoom = 1
+  private last = 0
+  private waterFrame = -1
+  private elapsed = 0
   drag?: { start: Point; end: Point }
   mouse?: Point
   mark?: Point & { time: number; attack: boolean }
-  constructor(private host: HTMLDivElement) {}
+  constructor(
+    private host: HTMLDivElement,
+    private report: (view: Viewport) => void,
+  ) {}
+  private get size() {
+    return this.view.size
+  }
+  private get width() {
+    return this.view.width
+  }
+  private get height() {
+    return this.view.height
+  }
+  get zoom() {
+    return this.view.target
+  }
   async init() {
     this.ratio = Math.min(2, devicePixelRatio || 1)
     const gpu = !!document.createElement('canvas').getContext('webgl2')
@@ -66,7 +90,7 @@ export class World {
       autoDensity: true,
       antialias: false,
       preference: gpu ? 'webgl' : 'canvas',
-      background: 0x1c6390,
+      background: 0x000000,
       autoStart: false,
     })
     if (this.stopped) {
@@ -74,7 +98,14 @@ export class World {
       return
     }
     this.app.stage.addChild(this.world)
-    this.world.addChild(this.ground, this.shadows, this.pieces)
+    this.world.addChild(
+      this.ground,
+      this.closeGround,
+      this.waves,
+      this.shadows,
+      this.pieces,
+      this.symbols,
+    )
     this.host.append(this.app.canvas, this.hud.canvas)
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(this.host)
@@ -82,8 +113,7 @@ export class World {
     this.draw()
   }
   private resize() {
-    this.width = this.host.clientWidth || 1
-    this.height = this.host.clientHeight || 1
+    this.view.resize(this.host.clientWidth || 1, this.host.clientHeight || 1)
     this.app.renderer.resize(this.width, this.height)
     this.hud.canvas.width = this.width * this.ratio
     this.hud.canvas.height = this.height * this.ratio
@@ -91,65 +121,56 @@ export class World {
     this.layout()
   }
   private layout() {
-    const fit = Math.min(this.width / W, this.height / H)
-    this.size = Math.min(Math.max(this.width / W, this.height / H), fit * 1.18) * this.zoom
-    const dx = Math.min(W / 2, this.width / this.size / 2),
-      dy = Math.min(H / 2, this.height / this.size / 2)
-    this.center.x = clamp(this.center.x, dx, W - dx)
-    this.center.y = clamp(this.center.y, dy, H - dy)
-    this.world.scale.set(this.size / S)
-    this.world.position.set(
-      this.width / 2 - this.center.x * this.size,
-      this.height / 2 - this.center.y * this.size,
-    )
+    this.world.scale.set(this.view.zoom)
+    this.world.position.set(this.view.x, this.view.y)
+    this.report(this.view)
     this.redraw = true
   }
   camera(zoom: number, anchor?: Point) {
-    const pos = anchor ? this.position(anchor) : undefined
-    this.zoom = clamp(zoom, 1, 4)
-    this.layout()
-    if (anchor && pos) {
-      const after = this.position(anchor)
-      this.center.x += pos.x - after.x
-      this.center.y += pos.y - after.y
-      this.layout()
-    }
+    this.view.scaleTo(zoom, anchor)
   }
   pan(dx: number, dy: number) {
-    this.center.x -= dx / this.size
-    this.center.y -= dy / this.size
+    this.view.pan(dx, dy)
     this.layout()
   }
-  focus(pos: Point, zoom = 2) {
-    this.center = { x: pos.x, y: pos.y }
-    this.camera(zoom)
+  focus(pos: Point) {
+    this.view.focus(pos, 2)
   }
-  reset() {
-    this.center = { x: W / 2, y: H / 2 }
-    this.camera(1)
+  reset(immediate = false) {
+    this.view.overview(immediate)
+    this.layout()
+  }
+  start(manual: boolean, map: Terrain) {
+    if (manual) this.view.focus(map.starts[0], 1.5, true)
+    else this.view.overview(true)
+    this.layout()
   }
   position(pos: Point) {
-    return { x: (pos.x - this.world.x) / this.size, y: (pos.y - this.world.y) / this.size }
+    return this.view.position(pos)
   }
   screen(pos: Point) {
-    return { x: pos.x * this.size + this.world.x, y: pos.y * this.size + this.world.y }
+    return this.view.screen(pos)
   }
   refresh() {
     this.redraw = true
   }
-  private texture(kind: Kind, p: number) {
-    const key = kind + p
+  private texture(kind: Kind, p: number, part: LayerArt | 'icon' = 'whole') {
+    const key = kind + p + part
     if (!this.textures.has(key)) {
-      const t = Texture.from(art(kind, p))
-      t.source.scaleMode = 'nearest'
+      const t = Texture.from(part === 'icon' ? strategicIcon(kind, p) : art(kind, p, part))
+      t.source.scaleMode = part === 'icon' ? 'linear' : 'nearest'
       this.textures.set(key, t)
     }
     return this.textures.get(key)!
   }
   private make(e: Entity): Piece {
-    const texture = this.texture(e.kind, e.p)
+    const split = rotatingTop(e.kind) || e.kind === 'heli'
+    const texture = this.texture(e.kind, e.p, split ? 'body' : 'whole')
     const unit = new Sprite(texture),
       shadow = new Sprite(texture)
+    const top = split ? new Sprite(this.texture(e.kind, e.p, 'top')) : undefined
+    const icon = new Sprite(this.texture(e.kind, e.p, 'icon'))
+    icon.anchor.set(0.5)
     const scale =
       e.kind === 'hq'
         ? 1.23
@@ -160,32 +181,91 @@ export class World {
             : e.kind === 'tank'
               ? 0.95
               : 1.03
-    for (const s of [unit, shadow]) {
-      s.anchor.set(0.5)
-      s.scale.set(scale)
-    }
+    for (const s of [unit, shadow, top])
+      if (s) {
+        s.anchor.set(0.5)
+        s.scale.set(scale)
+      }
     shadow.tint = 0x102229
     shadow.alpha = building(e.kind) ? 0.27 : 0.38
     this.shadows.addChild(shadow)
     this.pieces.addChild(unit)
-    return { unit, shadow, from: e, to: e }
+    if (top) this.pieces.addChild(top)
+    this.symbols.addChild(icon)
+    return { unit, shadow, icon, top, from: e, to: e }
+  }
+  private clearGround() {
+    this.painter?.terminate()
+    this.ground.texture = Texture.EMPTY
+    this.closeGround.texture = Texture.EMPTY
+    this.overview?.destroy(true)
+    this.overview = undefined
+    if (this.detail) {
+      const resource = this.detail.source.resource
+      this.detail.destroy(true)
+      resource?.close?.()
+      this.detail = undefined
+    }
+  }
+  private loadGround(map: Terrain) {
+    this.clearGround()
+    this.waves.reset(map)
+    const ctx = canvas(W * OVERVIEW_PITCH, H * OVERVIEW_PITCH)
+    paintGround(map, ctx, OVERVIEW_PITCH)
+    this.overview = Texture.from(ctx.canvas)
+    this.overview.source.scaleMode = 'linear'
+    this.ground.texture = this.overview
+    this.ground.scale.set(S / OVERVIEW_PITCH)
+    const install = (resource: ImageBitmap | HTMLCanvasElement) => {
+      this.detail = Texture.from(resource)
+      this.detail.source.scaleMode = 'nearest'
+      this.closeGround.texture = this.detail
+      // Preload independently of the first wheel event at the detail threshold.
+      const renderer = this.app.renderer
+      if (renderer && 'prepare' in renderer) void renderer.prepare.upload(this.detail)
+      this.refresh()
+    }
+    const fallback = () => {
+      const ctx = canvas(W * S, H * S)
+      paintGround(map, ctx)
+      install(ctx.canvas)
+    }
+    if (typeof OffscreenCanvas === 'undefined') {
+      fallback()
+      return
+    }
+    const worker = (this.painter = new Worker(new URL('./ground.worker.ts', import.meta.url), {
+      type: 'module',
+    }))
+    worker.onmessage = ({ data }: MessageEvent<ImageBitmap>) => {
+      worker.terminate()
+      if (this.stopped || this.frame.map !== map) {
+        data.close()
+        return
+      }
+      install(data)
+    }
+    worker.onerror = () => {
+      worker.terminate()
+      if (!this.stopped && this.frame.map === map) fallback()
+    }
+    worker.postMessage(map)
   }
   update(f: Frame) {
     const mapChanged = f.map !== this.frame?.map
     const newState = f.state !== this.frame?.state
     this.frame = f
     if (mapChanged) {
-      if (this.ground.texture !== Texture.EMPTY) this.ground.texture.destroy(true)
-      const surface = Texture.from(paintGround(f.map))
-      surface.source.scaleMode = 'nearest'
-      this.ground.texture = surface
-      this.reset()
+      this.loadGround(f.map)
+      this.reset(true)
     }
     if (newState) {
       this.changed = performance.now()
       const ids = new Set(f.state.entities.map((e) => e.id))
       for (const [id, p] of this.tokens)
         if (mapChanged || !ids.has(id)) {
+          p.top?.destroy()
+          p.icon.destroy()
           p.unit.destroy()
           p.shadow.destroy()
           this.tokens.delete(id)
@@ -210,8 +290,26 @@ export class World {
       blend = this.frame.speed
         ? clamp(((now - this.changed) * Math.min(2, this.frame.speed)) / 100, 0, 1)
         : 1
-    if (!this.redraw && !this.mark) return
-    this.redraw = blend < 1
+    const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0
+    this.last = now
+    if (this.view.step(dt)) this.layout()
+    const far = this.size < 9
+    if (this.frame.speed) this.elapsed += dt
+    const waterFrame = Math.floor(this.elapsed * (far ? 12 : 24))
+    if (!this.redraw && !this.mark && waterFrame === this.waterFrame) return
+    this.waterFrame = waterFrame
+    this.redraw = blend < 1 && !far
+    // Crossfade only in the short overlap. At either end a single terrain
+    // texture and a single set of unit sprites participate in the draw.
+    const detail = clamp((this.size - 7.5) / 3, 0, 1)
+    this.closeGround.alpha = this.detail ? detail : 0
+    this.closeGround.visible = this.closeGround.alpha > 0
+    this.ground.visible = this.closeGround.alpha < 1
+    this.waves.animate(this.view, this.elapsed, far)
+    this.pieces.visible = this.shadows.visible = detail > 0
+    this.pieces.alpha = this.shadows.alpha = detail
+    this.symbols.visible = detail < 1
+    this.symbols.alpha = 1 - detail
     const { state, live, config, selected, build, map } = this.frame,
       c = this.hud
     c.clearRect(0, 0, this.width, this.height)
@@ -227,21 +325,53 @@ export class World {
       c.strokeStyle = color
       c.stroke()
     }
+    const selectedSet = new Set(selected)
     for (const e of state.entities) {
-      const { unit, shadow, from } = this.tokens.get(e.id)!
+      const { unit, shadow, top, icon, from } = this.tokens.get(e.id)!
       const pos = { x: from.x + (e.x - from.x) * blend, y: from.y + (e.y - from.y) * blend }
-      unit.position.set(pos.x * S, pos.y * S)
-      if (!building(e.kind)) unit.rotation = e.angle
-      const off = defs[e.kind][8] === 'air' ? 8 : 3
-      shadow.position.set(unit.x + off * 0.64, unit.y + off)
-      shadow.rotation = unit.rotation
       const { x, y } = this.screen(pos),
         color = colors[e.p],
         s = this.size
-      if (selected.includes(e.id))
-        ring(pos, building(e.kind) ? 1.93 : 0.99, '#efffaf', 0.82, '#cefb6133')
-      if (e.kind === 'hq' && (live || s < 11)) {
-        const by = live ? y - s * 1.8 : y - s * 2.6 - 9
+      const visible =
+        x >= -3 * s - 45 &&
+        y >= -3 * s - 20 &&
+        x <= this.width + 3 * s + 45 &&
+        y <= this.height + 4 * s + 35
+      icon.visible = detail < 1 && visible
+      unit.visible = shadow.visible = visible && detail > 0
+      if (top) top.visible = unit.visible
+      if (!visible) continue
+      const selectedUnit = selectedSet.has(e.id)
+      if (icon.visible) {
+        const pixels =
+          e.kind === 'hq'
+            ? clamp(s * 5.4, 16, 34)
+            : building(e.kind)
+              ? clamp(s * 2.8, 6, 20)
+              : clamp(s * 2, 5, 14)
+        icon.scale.set(pixels / 32 / this.view.zoom)
+        icon.position.set(pos.x * S, pos.y * S)
+        if (far && selectedUnit) ring(pos, (pixels * 0.62 + 2) / s, '#f3ffb6')
+      }
+      if (unit.visible) {
+        unit.position.set(pos.x * S, pos.y * S)
+        if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
+        if (top) {
+          top.position.copyFrom(unit.position)
+          if (e.kind === 'heli') {
+            top.rotation = this.elapsed * 13 + e.id
+            if (this.frame.speed) this.redraw = true
+          } else
+            top.rotation =
+              interpolateAngle(from.aim, e.aim, blend) + (building(e.kind) ? Math.PI / 2 : 0)
+        }
+        const off = defs[e.kind][8] === 'air' ? 8 : 3
+        shadow.position.set(unit.x + off * 0.64, unit.y + off)
+        shadow.rotation = unit.rotation
+        if (!far && selectedUnit) ring(pos, building(e.kind) ? 1.93 : 0.99, '#efffaf', 0.82, '#cefb6133')
+      }
+      if (e.kind === 'hq' && (live || s < 4.5)) {
+        const by = y - ((1 - detail) * Math.max(20, s * 2.7 + 11) + detail * (s * 2.3 + 10))
         c.font = 'bold 12px system-ui,sans-serif'
         c.textAlign = 'center'
         c.textBaseline = 'middle'
@@ -262,7 +392,7 @@ export class World {
         c.textAlign = 'center'
         c.textBaseline = 'middle'
         const tw = Math.ceil(c.measureText(text).width / 2) + 11
-        const by = y - 2.5 * s - 18
+        const by = y - 2.5 * s - 21
         c.fillStyle = '#101a24ed'
         c.strokeStyle = color
         c.lineWidth = 1.8
@@ -279,7 +409,7 @@ export class World {
         c.fillStyle = '#fff'
         c.fillText(text, x, by + 1)
       }
-      if (live && (e.hp < defs[e.kind][2] || selected.includes(e.id) || e.queue.length)) {
+      if (live && (!far || selectedUnit) && (e.hp < defs[e.kind][2] || selectedUnit || e.queue.length)) {
         const w = clamp(s * (building(e.kind) ? 2.7 : 1.45), 18, 90)
         const y1 = y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
         c.fillStyle = '#0e1922'
@@ -297,6 +427,7 @@ export class World {
       const a = this.screen(fx),
         age = state.tick - fx.tick + blend
       if (fx.to) {
+        if (age >= 3) continue
         const b = this.screen(fx.to)
         c.globalAlpha = clamp(1 - age / 3, 0, 1)
         c.beginPath()
@@ -344,6 +475,7 @@ export class World {
         c.globalAlpha = 1
       }
     }
+    this.shadeMapEdges()
     if (this.drag) {
       const { start: a, end: b } = this.drag
       c.strokeStyle = '#dbffac'
@@ -353,11 +485,40 @@ export class World {
       c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
     }
   }
+  // The HUD layer also masks shadows and effects protruding past the playable map.
+  private shadeMapEdges() {
+    const c = this.hud,
+      { x, y, size, width, height } = this.view
+    const right = x + W * size,
+      bottom = y + H * size
+    const fade = clamp(size * 2.8, 10, 36)
+    if (x < -fade && right > width + fade && y < -fade && bottom > height + fade) return
+    c.save()
+    c.fillStyle = '#000'
+    if (x > 0) c.fillRect(0, 0, x, height)
+    if (y > 0) c.fillRect(0, 0, width, y)
+    if (right < width) c.fillRect(right, 0, width - right, height)
+    if (bottom < height) c.fillRect(0, bottom, width, height - bottom)
+    const shade = (a: number, b: number, dx: number, dy: number) => {
+      const gradient = c.createLinearGradient(a, b, a + dx, b + dy)
+      gradient.addColorStop(0, 'rgba(0,0,0,.84)')
+      gradient.addColorStop(0.34, 'rgba(0,0,0,.32)')
+      gradient.addColorStop(1, 'rgba(0,0,0,0)')
+      c.fillStyle = gradient
+      c.fillRect(a, b, dx || W * size, dy || H * size)
+    }
+    if (x > -fade) shade(x, y, fade, 0)
+    if (y > -fade) shade(x, y, 0, fade)
+    if (right < width + fade) shade(right, y, -fade, 0)
+    if (bottom < height + fade) shade(x, bottom, 0, -fade)
+    c.restore()
+  }
   destroy() {
     this.stopped = true
     cancelAnimationFrame(this.raf)
     this.resizeObserver?.disconnect()
-    if (this.ground.texture && this.ground.texture !== Texture.EMPTY) this.ground.texture.destroy(true)
+    this.clearGround()
+    this.waves.release()
     if (this.app.renderer) this.app.destroy(true, { children: true })
     for (const t of this.textures.values()) t.destroy(true)
     this.hud.canvas.remove()

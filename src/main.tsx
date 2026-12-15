@@ -1,3 +1,4 @@
+import { gameAudio } from './audio'
 import { lazy, Suspense, useState, useEffect, useRef, useMemo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -105,8 +106,9 @@ function Guide({ close }: { close: () => void }) {
         </p>
         <h3>镜头与时间</h3>
         <p>
-          滚轮缩放，WASD、方向键或鼠标中键拖动平移，Home
-          返回全图。观战时也可直接拖动画面。空格暂停或继续，暂停后可单步推进 0.1 秒。
+          滚轮围绕指针缩放，远景自动切换为阵营图标。Home 居中显示全图，还可以继续缩小。 用
+          WASD、方向键或中键拖动平移，最远可将地图一角移到视野中心。观战时或在地图外的黑色区域也可用左键拖动。
+          空格暂停或继续，暂停后可单步推进 0.1 秒。
         </p>
         <h3>自编 AI</h3>
         <p>
@@ -121,26 +123,6 @@ function Guide({ close }: { close: () => void }) {
       </footer>
     </Modal>
   )
-}
-let sound: AudioContext | undefined
-function tone(freq: number, duration = 0.07, volume = 0.025) {
-  try {
-    sound ??= new AudioContext()
-    const o = sound.createOscillator(),
-      amp = sound.createGain(),
-      t = sound.currentTime
-    o.type = freq > 210 ? 'sine' : 'triangle'
-    o.frequency.value = freq
-    o.frequency.exponentialRampToValueAtTime(freq * 0.45, t + duration)
-    amp.gain.setValueAtTime(volume, t)
-    amp.gain.exponentialRampToValueAtTime(0.0001, t + duration)
-    o.connect(amp)
-    amp.connect(sound.destination)
-    o.start()
-    o.stop(t + duration)
-  } catch {
-    /* Audio can be unavailable in an embedded browser. */
-  }
 }
 const format = (n: number) => String(Math.floor(n)).padStart(2, '0')
 function App() {
@@ -165,8 +147,7 @@ function App() {
     [full, fullscreen] = useState(false)
   const [failure, setFailure] = useState('')
   const cam = useRef<Camera>(null),
-    worker = useRef<Worker | null>(null),
-    audible = useRef(true)
+    worker = useRef<Worker | null>(null)
   const live = snapshot !== null,
     state = snapshot ?? initial.state,
     finished = state.winner !== null
@@ -181,14 +162,12 @@ function App() {
     }
   }, [config])
   useEffect(() => {
-    audible.current = audio
-  }, [audio])
-  useEffect(() => {
     const sync = () => fullscreen(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', sync)
     return () => {
       document.removeEventListener('fullscreenchange', sync)
       worker.current?.terminate()
+      gameAudio.stop()
     }
   }, [])
   useEffect(() => {
@@ -197,18 +176,18 @@ function App() {
   function start() {
     document.querySelector('.app')?.scrollTo(0, 0)
     worker.current?.terminate()
-    if (audio) tone(790, 0.16)
+    gameAudio.stop()
+    gameAudio.play('start')
     const w = new Worker(new URL('./game/simulation.worker.ts', import.meta.url), { type: 'module' })
     worker.current = w
     let last = 0
     w.onmessage = ({ data }: MessageEvent<State>) => {
       if (worker.current !== w) return
       update(data)
-      if (data.tick > last && audible.current) {
+      if (data.tick > last) {
         const fx = data.fx.filter((f) => f.tick > last)
-        if (data.winner !== null) tone(920, 0.6)
-        else if (fx.some((f) => f.type === 'boom')) tone(100, 0.24, 0.055)
-        else if (fx.some((f) => f.type === 'shot')) tone(185, 0.07, 0.02)
+        gameAudio.battle(fx)
+        if (data.winner !== null) gameAudio.play('end', { delay: 0.24 })
       }
       last = data.tick
     }
@@ -223,9 +202,11 @@ function App() {
     place(undefined)
     pause(false)
     setSpeed(1)
-    cam.current?.reset()
+    if (config.watch) cam.current?.reset()
+    else cam.current?.focus(initial.map.starts[0])
   }
   function back() {
+    gameAudio.stop()
     worker.current?.terminate()
     worker.current = null
     update(null)
@@ -236,7 +217,15 @@ function App() {
   }
   function send(order: Order) {
     if (config.watch || !live || finished) return
-    if (audio) tone(480)
+    const point =
+      'x' in order
+        ? order
+        : order.type === 'train'
+          ? state.entities.find((e) => e.id === order.id)
+          : order.type === 'attack'
+            ? state.entities.find((e) => e.id === order.target)
+            : undefined
+    gameAudio.play(order.type === 'train' || order.type === 'build' ? 'build' : 'order', { point })
     worker.current?.postMessage({ type: 'order', order })
     if (
       order.type === 'build' &&
@@ -312,7 +301,7 @@ function App() {
             className="icon"
             title={audio ? '关闭音效' : '开启音效'}
             onClick={() => {
-              if (!audio) tone(645)
+              gameAudio.setEnabled(!audio)
               mute(!audio)
             }}
           >

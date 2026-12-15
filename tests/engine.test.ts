@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { generate, Paths } from '../src/game/map'
 import { Engine } from '../src/game/engine'
-import { idx, Tile, canEnter, defs, type Style } from '../src/game/model'
+import { W, H, distance, cell, idx, Tile, canEnter, defs, type Style } from '../src/game/model'
 
 const game = (n = 4, seed = 427681, teams = n) =>
   new Engine({
@@ -22,9 +22,12 @@ test('seeds are reproducible, all starts joined by land', () => {
       const start = m.starts[0],
         f = paths.field('land', idx(start.x, start.y))
       assert.deepEqual(m, generate(seed, i))
+      assert.ok(m.tiles.filter((t) => t === Tile.Land).length > W * H * 0.78)
+
       for (const p of m.starts) {
         assert.equal(m.tiles[idx(p.x, p.y)], Tile.Land)
         assert.ok(f[idx(p.x, p.y)] >= 0)
+        assert.ok(m.tiles.some((tile, i) => tile === Tile.Water && distance(cell(i), p) <= 17))
       }
     }
 })
@@ -53,7 +56,7 @@ for (const [players, teams] of [
 ])
   test('AI match ' + players + ' players / ' + teams + ' teams', () => {
     const e = game(players, 427681, teams)
-    for (let i = 0; i < 3000 && e.state.winner === null; i++) {
+    for (let i = 0; i < 6000 && e.state.winner === null; i++) {
       if (i % 10 === 0) e.config.slots.forEach((_, p) => e.bot(p))
       e.step()
       if (i % 10 === 0)
@@ -70,12 +73,12 @@ test('airfields and shipyards produce every unit type on valid terrain', () => {
     home = e.map.starts[0]
   const portCell = e.map.tiles.findIndex(
     (tile, i) =>
-      tile === Tile.Water && Math.hypot((i % 64) + 0.5 - home.x, Math.floor(i / 64) + 0.5 - home.y) < 16,
+      tile === Tile.Water && Math.hypot((i % W) + 0.5 - home.x, Math.floor(i / W) + 0.5 - home.y) < 16,
   )
   assert.ok(portCell >= 0)
   own.gold = 8000
   e.order(0, { type: 'build', kind: 'airfield', x: home.x, y: home.y - 4 })
-  e.order(0, { type: 'build', kind: 'port', x: portCell % 64, y: Math.floor(portCell / 64) })
+  e.order(0, { type: 'build', kind: 'port', x: portCell % W, y: Math.floor(portCell / W) })
   const port = e.state.entities.find((u) => u.kind === 'port')!
   const air = e.state.entities.find((u) => u.kind === 'airfield')!
   const factory = e.state.entities.find((u) => u.kind === 'factory')!
@@ -95,7 +98,7 @@ test('commands move a squad between bases while respecting terrain', () => {
   const u = e.state.entities[3],
     goal = e.map.starts[1]
   e.order(0, { type: 'move', ids: [u.id], ...goal })
-  for (let i = 0; i < 800; i++) {
+  for (let i = 0; i < 1800; i++) {
     e.step()
     assert.ok(canEnter('land', e.map.tiles[idx(u.x, u.y)]))
     if (Math.hypot(u.x - goal.x, u.y - goal.y) < 1) return

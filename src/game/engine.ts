@@ -1,3 +1,4 @@
+import { angularDelta, turn, rotatingTop } from './angles'
 import { generate, Paths, neighbors } from './map'
 import {
   H,
@@ -68,6 +69,7 @@ export class Engine {
       ...point(pos),
       hp: defs[kind][2],
       angle: pos.x < W / 2 ? 0 : Math.PI,
+      aim: building(kind) ? -Math.PI / 2 : pos.x < W / 2 ? 0 : Math.PI,
       queue: [],
       work: 0,
     }
@@ -180,7 +182,15 @@ export class Engine {
     const goal = t.next,
       d = distance(goal, e),
       v = speed * 0.1
-    if (d > 0.01) e.angle = Math.atan2(goal.y - e.y, goal.x - e.x)
+    if (d > 0.01) {
+      const bearing = Math.atan2(goal.y - e.y, goal.x - e.x)
+      const rate = layer === 'air' ? 0.5 : layer === 'sea' ? 0.22 : e.kind === 'heavy' ? 0.27 : 0.36
+      e.angle = turn(e.angle, bearing, rate)
+      // An ordered target can be tracked while the chassis follows the path.
+      const tracked = t.target ? this.byId(t.target) : undefined
+      const look = tracked ? Math.atan2(tracked.y - e.y, tracked.x - e.x) : e.angle
+      e.aim = rotatingTop(e.kind) ? turn(e.aim, look, 0.52) : e.angle
+    }
     if (d <= v) {
       e.x = goal.x
       e.y = goal.y
@@ -233,8 +243,10 @@ export class Engine {
       return
     }
     t.focus = target.id
-    e.angle = Math.atan2(target.y - e.y, target.x - e.x)
-    if (t.reload > 0) return
+    const bearing = Math.atan2(target.y - e.y, target.x - e.x)
+    e.aim = turn(e.aim, bearing, rotatingTop(e.kind) ? 0.52 : 0.43)
+    if (!rotatingTop(e.kind)) e.angle = e.aim
+    if (t.reload > 0 || Math.abs(angularDelta(e.aim, bearing)) > 0.12) return
     t.reload = s.cooldown
     target.hp -= s.damage
     if (target.hp <= 0) st.players[e.p].kills++
@@ -272,7 +284,8 @@ export class Engine {
     if (st.winner !== null) return
     st.tick++
     if (st.tick > this.noticeUntil) st.notice = ''
-    st.fx = st.fx.filter((f) => st.tick - f.tick < (f.type === 'shot' ? 3 : 6))
+    // The worker batches up to four steps at 8×. Keep the first sound in each batch.
+    st.fx = st.fx.filter((f) => st.tick - f.tick < (f.type === 'shot' ? 4 : 6))
     for (const e of [...st.entities]) {
       if (e.hp <= 0) continue
       if (st.tick % 10 === 0) st.players[e.p].gold += e.kind === 'mine' ? 10 : e.kind === 'hq' ? 9 : 0

@@ -4,7 +4,7 @@ import {
   type QuickJSContext,
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
-import { building, type Order } from '../game/model'
+import { W, H, building, type Order } from '../game/model'
 import type { Engine } from '../game/engine'
 
 export async function sandbox(source: string, wasmLocation?: string) {
@@ -51,6 +51,8 @@ export async function sandbox(source: string, wasmLocation?: string) {
       const view = entities.map((u) => ({ ...u, building: building(u.kind) }))
       const team = engine.config.slots[me].team
       const data = {
+        width: W,
+        height: H,
         time: tick / 10,
         me,
         gold: players[me].gold,
