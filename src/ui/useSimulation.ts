@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { gameAudio } from '../audio'
-import type { Config, Order, State } from '../game/model'
+import type { Config, Order, Snapshot } from '../game/model'
 import { createScenario } from '../game/scenario'
 import type { SimulationRequest } from '../game/simulation.worker'
 
 export function useSimulation(config: Config, suspended: boolean) {
   const { seed, slots, watch } = config
   const playerCount = slots.length
-  const initial = useMemo(() => createScenario(seed, playerCount), [seed, playerCount])
-  const [snapshot, update] = useState<State | null>(null)
+  const initial = useMemo(() => {
+    const { map, state } = createScenario(seed, playerCount)
+    return { map, state: { ...state, goals: {} } }
+  }, [seed, playerCount])
+  const [snapshot, update] = useState<Snapshot | null>(null)
   const [speed, setSpeed] = useState(1)
   const [paused, setPaused] = useState(false)
   const [failure, setFailure] = useState('')
   const worker = useRef<Worker | null>(null)
-  const state = snapshot ?? initial.state
+  const state: Snapshot = snapshot ?? initial.state
   const live = snapshot !== null
   const finished = state.winner !== null
   const effective = paused || suspended || finished ? 0 : speed
@@ -40,7 +43,7 @@ export function useSimulation(config: Config, suspended: boolean) {
     worker.current = w
     let lastEffect = 0
     let ended = false
-    w.onmessage = ({ data }: MessageEvent<State>) => {
+    w.onmessage = ({ data }: MessageEvent<Snapshot>) => {
       if (worker.current !== w) return
       update(data)
       // Orders may create multiple buildings while paused, all at the same tick.

@@ -3,6 +3,7 @@ import { Application, Container, Sprite, Texture } from 'pixi.js'
 import { rotatingTop, interpolateAngle } from '../game/angles'
 import { Viewport } from './camera'
 import { Waves } from './waves'
+import { drawGoals, positionAt } from './goals'
 import { art, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
 import { building, defs, type Kind } from '../game/catalog'
@@ -16,16 +17,17 @@ import {
   cell,
   inside,
   placement,
+  visibleTowerRange,
   clamp,
   teams,
   type Terrain,
   type Point,
-  type State,
+  type Snapshot,
   type Entity,
   type Config,
 } from '../game/model'
 export type Frame = {
-  state: State
+  state: Snapshot
   map: Terrain
   config: Config
   live: boolean
@@ -289,6 +291,31 @@ export class World {
     }
     this.redraw = true
   }
+  private drawTowerRanges(selected: Set<number>) {
+    const c = this.hud
+    for (const id of selected) {
+      const tower = this.tokens.get(id)?.to
+      if (!tower) continue
+      const range = visibleTowerRange(this.frame.config, tower)
+      if (!range) continue
+      const { x, y } = this.screen(tower)
+      const radius = range * this.size
+      // Draw before sprite culling: a circle can extend on screen from an off-screen tower.
+      if (x + radius < 0 || y + radius < 0 || x - radius > this.width || y - radius > this.height)
+        continue
+      const color = colors[tower.p]
+      c.beginPath()
+      c.arc(x, y, radius, 0, 2 * Math.PI)
+      c.fillStyle = color + '1c'
+      c.fill()
+      c.strokeStyle = '#08162799'
+      c.lineWidth = 4
+      c.stroke()
+      c.strokeStyle = color
+      c.lineWidth = 2
+      c.stroke()
+    }
+  }
   private draw = () => {
     if (this.stopped) return
     this.raf = requestAnimationFrame(this.draw)
@@ -334,9 +361,14 @@ export class World {
       c.stroke()
     }
     const selectedSet = new Set(selected)
+    if (live) {
+      this.drawTowerRanges(selectedSet)
+      drawGoals(c, this.view, state.goals, selectedSet, this.tokens, blend)
+    }
     for (const e of state.entities) {
-      const { unit, shadow, top, icon, from } = this.tokens.get(e.id)!
-      const pos = { x: from.x + (e.x - from.x) * blend, y: from.y + (e.y - from.y) * blend }
+      const piece = this.tokens.get(e.id)!
+      const { unit, shadow, top, icon, from } = piece
+      const pos = positionAt(piece, blend)
       const { x, y } = this.screen(pos),
         color = colors[e.p],
         s = this.size
@@ -459,7 +491,7 @@ export class World {
       if (age > 1) this.mark = undefined
       else ring(this.mark, 0.18 + age * 0.75, this.mark.attack ? '#ff5638' : '#d9ff63', 0.8)
     }
-    if (build && this.mouse) {
+    if (build && this.mouse && !this.drag) {
       const p = this.position(this.mouse)
       if (inside(p.x, p.y)) {
         const snap = cell(idx(p.x, p.y)),

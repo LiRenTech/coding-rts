@@ -10,12 +10,14 @@ import {
   inside,
   distance,
   canEnter,
+  canSeeIndicators,
   placement,
   CAP,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
   type Point,
   type State,
+  type Snapshot,
   type Config,
   type Entity,
   type Effect,
@@ -63,6 +65,21 @@ export class Engine {
       ...point(e),
       to: target && point(target),
     })
+  }
+  snapshot(): Snapshot {
+    const goals: Snapshot['goals'] = {}
+    for (const e of this.state.entities) {
+      if (!canSeeIndicators(this.config, e.p)) continue
+      const task = this.tasks.get(e.id)!
+      // A directed order takes precedence over incidental encounters along the way.
+      const target = task.target ?? (task.dest === undefined ? task.focus : undefined)
+      if (target !== undefined) {
+        if (this.tasks.has(target)) goals[e.id] = { type: 'attack', target }
+      } else if (task.dest !== undefined) {
+        goals[e.id] = { type: 'move', dest: task.dest }
+      }
+    }
+    return { ...this.state, goals }
   }
   hasDestination(id: number) {
     return this.tasks.get(id)?.dest !== undefined
@@ -200,8 +217,15 @@ export class Engine {
       t = this.tasks.get(e.id)!,
       s = defs[e.kind]
     if (t.reload > 0) t.reload--
-    let explicit = t.target ? this.byId(t.target) : undefined
-    if (t.target && !explicit) t.target = undefined
+    const manual = !this.config.watch && e.p === 0
+    const explicit = t.target ? this.byId(t.target) : undefined
+    if (t.target && !explicit) {
+      t.target = undefined
+      if (manual) {
+        t.dest = undefined
+        t.next = undefined
+      }
+    }
     if (explicit && !building(explicit.kind) && st.tick % 6 === 0) {
       t.dest = this.paths.destination(s.layer, e, explicit)
     }
@@ -211,7 +235,8 @@ export class Engine {
     }
     const inRange = (u: Entity) => distance(e, u) <= s.range + (building(u.kind) ? 1.25 : 0.15)
     let target = explicit && inRange(explicit) ? explicit : undefined
-    if (!target) {
+    // A manual attack should pursue the clicked target even when another enemy is closer.
+    if (!target && !(manual && explicit)) {
       let score = Infinity
       for (const u of st.entities) {
         if (
@@ -231,6 +256,7 @@ export class Engine {
       }
     }
     if (!target) {
+      t.focus = undefined
       this.move(e, t)
       return
     }

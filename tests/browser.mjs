@@ -32,6 +32,18 @@ try {
     window.samplesPlayed = 0
     window.samplesDecoded = 0
     window.played = []
+    window.orders = []
+    const send = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message?.type === 'start') {
+        window.simulation = null
+        this.addEventListener('message', ({ data }) => {
+          window.simulation = data
+        })
+      }
+      if (message?.type === 'order') window.orders.push(message.order)
+      return send.call(this, message, ...args)
+    }
     // Sample lengths after the mixer's release tail, independent of playback rate.
     const completions = new Map([
       [870, 'construction'],
@@ -68,6 +80,36 @@ try {
   await page.waitForTimeout(400)
   await snap('lobby')
   const { x, y, width, height } = await page.locator('.stage').boundingBox()
+  const drag = async (button, from, to) => {
+    await page.mouse.move(...from)
+    await page.mouse.down({ button })
+    await page.mouse.move(...to, { steps: 5 })
+    await page.mouse.up({ button })
+  }
+  const pitch = Math.min(width / 224, height / 168)
+  const overview = (point) => [
+    x + width / 2 + (point.x - 112) * pitch,
+    y + height / 2 + (point.y - 84) * pitch,
+  ]
+  // Inspect the actual overlay, including redraws while the simulation is paused.
+  const waitForLine = (kind) =>
+    page.waitForFunction((kind) => {
+      const canvas = document.querySelectorAll('.stage canvas')[1]
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      let move = 0,
+        attack = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 180) continue
+        if (Math.abs(data[i] - 205) < 10 && data[i + 1] > 235 && Math.abs(data[i + 2] - 114) < 10) move++
+        if (data[i] > 235 && Math.abs(data[i + 1] - 121) < 10 && Math.abs(data[i + 2] - 102) < 10)
+          attack++
+      }
+      return kind === 'move'
+        ? move > 16 && attack === 0
+        : kind === 'attack'
+          ? attack > 16 && move === 0
+          : move + attack === 0
+    }, kind)
   const toggle = page.locator('.sidebar-toggle')
   const sidebar = page.locator('#sidebar')
   const setSidebar = async (open, keyboard = false) => {
@@ -98,9 +140,9 @@ try {
   await page.mouse.wheel(0, 1200)
   await page.waitForFunction(() => document.querySelector('[title="缩小"]').disabled)
   await page.mouse.move(x + width * 0.2, y + height * 0.25)
-  await page.mouse.down()
+  await page.mouse.down({ button: 'middle' })
   await page.mouse.move(x + width * 0.7, y + height * 0.75, { steps: 8 })
-  await page.mouse.up()
+  await page.mouse.up({ button: 'middle' })
   await page.waitForFunction(() => {
     const canvas = document.querySelectorAll('.stage canvas')[1]
     const ctx = canvas.getContext('2d')
@@ -147,7 +189,29 @@ try {
   await setSidebar(true, true)
   assert.ok(await page.getByTitle('继续').isVisible(), 'keyboard toggle leaves the game paused')
   assert.match(await page.locator('.selection').innerText(), /3/)
-  await page.mouse.click(...coords(6, 6), { button: 'right' })
+  await page.mouse.click(...coords(9, 6), { button: 'right' })
+  await waitForLine('move')
+  await snap('move-goals')
+  const moved = await page.evaluate(() => window.orders.at(-1))
+  assert.equal(moved.type, 'move')
+  assert.equal(moved.ids.length, 3)
+  const beforePan = await page.evaluate(() => window.orders.length)
+  await drag('right', coords(0, 0), coords(4, 2))
+  assert.equal(await page.evaluate(() => window.orders.length), beforePan)
+  await page.mouse.click(...coords(4, 2))
+  assert.match(await page.locator('.detail h3').innerText(), /大本营/)
+  await waitForLine('none')
+  await drag('middle', coords(4, 2), coords(0, 0))
+  assert.equal(await page.evaluate(() => window.orders.length), beforePan)
+  await page.mouse.click(...coords(-1.5, 3))
+  assert.match(await page.locator('.detail h3').innerText(), /小坦克/)
+  await waitForLine('move')
+  await page.mouse.move(...coords(4, 3))
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(...coords(8, 6))
+  await page.mouse.move(...coords(4, 3))
+  await page.mouse.up({ button: 'right' })
+  assert.equal(await page.evaluate(() => window.orders.length), beforePan)
   assert.equal(await page.evaluate(() => window.samplesPlayed), mutedCount)
   await title('开启音效')
   const completed = () =>
@@ -157,6 +221,9 @@ try {
   await page.waitForSelector('.queue')
   await page.mouse.click(...coords(0, 0))
   await page.locator('.items').getByText('机枪炮塔').click()
+  await drag('right', coords(2, 1), coords(5, 2))
+  await drag('middle', coords(5, 2), coords(2, 1))
+  assert.ok(await page.locator('.placing').isVisible())
   await page.mouse.click(...coords(0, 0))
   await page.getByText('距离其他建筑太近', { exact: true }).waitFor()
   assert.deepEqual(await completed(), [], 'initial assets, queueing and rejected orders stay silent')
@@ -167,12 +234,54 @@ try {
   await title('单步推进')
   await snap('manual')
   assert.deepEqual(await completed(), ['construction'])
+  const tower = await page.evaluate(() =>
+    window.simulation.entities.find((e) => e.p === 0 && e.kind === 'turret'),
+  )
+  // Check the lower edge on the HUD at two different zoom levels.
+  const checkRange = ([cx, cy], size, visible) =>
+    page.waitForFunction(
+      ([u, v, show]) => {
+        const hud = document.querySelectorAll('.stage canvas')[1]
+        const alpha = hud.getContext('2d').getImageData(Math.floor(u), Math.floor(v), 1, 1).data[3]
+        return show ? alpha > 180 : alpha === 0
+      },
+      [cx - x, cy - y + 5 * size, visible],
+    )
+  await page.mouse.click(...coords(18, -5))
+  await page.locator('.detail small').filter({ hasText: '范围半径 5 格' }).waitFor()
+  await checkRange(coords(18, -5), 24, true)
+  await snap('tower-range')
   await page.mouse.move(...coords(2, 1))
   await page.mouse.wheel(0, -280)
   await page.waitForFunction(() => parseInt(document.querySelector('.zoom b').textContent) > 200)
   await title('全图视角 (Home)')
   await waitForFit()
   assert.ok(await page.getByTitle('缩小').isEnabled())
+  await page.waitForTimeout(350)
+  await checkRange(overview(tower), pitch, true)
+  await page.keyboard.press('Escape')
+  await checkRange(overview(tower), pitch, false)
+  const [enemyBase, enemyUnit] = await page.evaluate(() =>
+    ['hq', 'tank'].map((kind) => window.simulation.entities.find((e) => e.p === 1 && e.kind === kind)),
+  )
+  await page.keyboard.press('q')
+  for (const target of [enemyUnit, enemyBase]) {
+    await page.mouse.click(...overview(target), { button: 'right' })
+    await page.waitForFunction((id) => window.orders.at(-1).target === id, target.id)
+    await page.waitForFunction(
+      (id) => window.orders.at(-1).ids.every((unit) => window.simulation.goals[unit]?.target === id),
+      target.id,
+    )
+    await waitForLine('attack')
+  }
+  await snap('attack-goals')
+  await page.mouse.click(...overview({ x: 70, y: 54 }), { button: 'right' })
+  await waitForLine('move')
+  await page.mouse.click(...overview(enemyUnit))
+  await waitForLine('none')
+  const count = await page.evaluate(() => window.orders.length)
+  await page.mouse.click(...overview({ x: 75, y: 50 }), { button: 'right' })
+  assert.equal(await page.evaluate(() => window.orders.length), count)
   await page.getByText('回到基地').click()
   await page.waitForFunction(() => document.querySelector('.zoom b').textContent === '200%')
   await title('继续')
@@ -244,6 +353,21 @@ try {
   await page.waitForFunction(() => document.querySelector('.clock').innerText >= '00:08')
   await setSidebar(true)
   await snap('watch')
+  await page.waitForFunction(() =>
+    window.simulation.entities.some((e) => e.p !== 0 && window.simulation.goals[e.id]),
+  )
+  await title('暂停')
+  const other = await page.evaluate(() =>
+    window.simulation.entities.find((e) => e.p !== 0 && window.simulation.goals[e.id]),
+  )
+  await page.mouse.click(...overview(other))
+  await waitForLine(await page.evaluate((id) => window.simulation.goals[id].type, other.id))
+  const watched = await page.evaluate(() => window.orders.length)
+  await page.mouse.click(...overview({ x: 80, y: 80 }), { button: 'right' })
+  assert.equal(await page.evaluate(() => window.orders.length), watched)
+  await drag('left', overview({ x: 14, y: 15 }), overview({ x: 210, y: 152 }))
+  assert.match(await page.locator('.selection').innerText(), /已选中/)
+  await snap('watch-goals')
   const observed = (await completed()).slice(manualCount)
   assert.ok(observed.includes('construction') && observed.includes('ready'))
   const problems = await page.locator('.script-error').allInnerTexts()
@@ -340,7 +464,7 @@ try {
   await touch.close()
   assert.deepEqual(errors, [])
   console.log(
-    'Browser checks passed: seeded map, manual controls, construction, production, alliances, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
+    'Browser checks passed: seeded map, mouse gestures, goal lines, construction, production, alliances, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
   )
 } finally {
   await browser.close()

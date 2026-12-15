@@ -41,7 +41,7 @@ function schedule() {
   timer = setTimeout(
     () => {
       for (let i = 0; i < Math.max(1, speed / 2) && engine.state.winner === null; i++) tick()
-      self.postMessage(engine.state)
+      self.postMessage(engine.snapshot())
       schedule()
     },
     TICK_MS / Math.min(speed, 2),
@@ -63,16 +63,16 @@ self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
       }),
     )
     ready = true
-    self.postMessage(engine.state)
+    self.postMessage(engine.snapshot())
     schedule()
   } else if (data.type === 'speed') {
     speed = data.speed
     schedule()
   } else if (data.type === 'order' && !engine.config.watch) {
     engine.order(0, data.order)
-    self.postMessage(engine.state)
+    self.postMessage(engine.snapshot())
   } else if (data.type === 'step' && ready && !speed && engine.state.winner === null) {
     tick()
-    self.postMessage(engine.state)
+    self.postMessage(engine.snapshot())
   }
 }

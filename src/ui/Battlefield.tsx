@@ -24,6 +24,16 @@ import { World, type Frame } from '../render/world'
 import { building, defs } from '../game/catalog'
 import { distance, inside, type Entity, type Point, type Order } from '../game/model'
 
+const DRAG_THRESHOLD = 5
+type Press = {
+  id: number
+  button: number
+  touch: boolean
+  at: Point
+  last: Point
+  dragging: boolean
+}
+
 export type Camera = { focus: (p: Point) => void; reset: () => void }
 type Props = Frame & {
   ref: Ref<Camera>
@@ -38,7 +48,7 @@ export function Battlefield(props: Props) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<World | null>(null)
   const lastClick = useRef({ id: -1, at: 0 })
-  const press = useRef<{ at: Point; last: Point; pan: boolean; touch: boolean } | null>(null)
+  const press = useRef<Press | null>(null)
   const zoomLabel = useRef<HTMLElement>(null),
     minus = useRef<HTMLButtonElement>(null),
     plus = useRef<HTMLButtonElement>(null)
@@ -118,28 +128,47 @@ export function Battlefield(props: Props) {
     return { x: e.clientX - box.left, y: e.clientY - box.top }
   }
   function down(e: ReactPointer) {
-    if (e.button === 2) return
+    if (press.current || e.button < 0 || e.button > 2) return
+    if (e.button !== 0) e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     const at = local(e)
-    const pos = view.current!.position(at)
     press.current = {
+      id: e.pointerId,
+      button: e.button,
+      touch: e.pointerType === 'touch',
       at,
       last: at,
-      pan: !manual || !inside(pos.x, pos.y) || e.button === 1 || e.altKey || e.pointerType === 'touch',
-      touch: e.pointerType === 'touch',
+      dragging: false,
     }
   }
   function move(e: ReactPointer) {
     const v = view.current!,
       p = local(e),
       a = press.current
+    if (a && a.id !== e.pointerId) return
     v.mouse = p
-    if (a) {
-      if (a.pan) v.pan(p.x - a.last.x, p.y - a.last.y)
-      else if (!build && distance(p, a.at) > 4) v.drag = { start: a.at, end: p }
-      a.last = p
+    if (build) v.refresh()
+    if (!a) return
+    // Once the pointer crosses the threshold, returning to the origin is still a drag.
+    if (!a.dragging && distance(p, a.at) < DRAG_THRESHOLD) return
+    a.dragging = true
+    if (a.button !== 0 || a.touch) {
+      e.currentTarget.classList.add('panning')
+      v.pan(p.x - a.last.x, p.y - a.last.y)
+    } else if (live) {
+      v.drag = { start: a.at, end: p }
+      v.refresh()
     }
-    if (build || a) v.refresh()
+    a.last = p
+  }
+  function clearPress(e: ReactPointer) {
+    if (press.current?.id !== e.pointerId) return
+    press.current = null
+    e.currentTarget.classList.remove('panning')
+    if (view.current) {
+      view.current.drag = undefined
+      view.current.refresh()
+    }
   }
   function pick(pos: Point) {
     if (!inside(pos.x, pos.y)) return
@@ -157,33 +186,42 @@ export function Battlefield(props: Props) {
   }
   function command(pos: Point, advance: boolean) {
     if (!manual || !inside(pos.x, pos.y) || !selected.length) return
+    const selection = new Set(selected)
+    const ids = state.entities
+      .filter((u) => u.p === 0 && !building(u.kind) && selection.has(u.id))
+      .map((u) => u.id)
+    if (!ids.length) return
     const v = view.current!,
       hit = pick(pos)
     const attack = hit && config.slots[hit.p].team !== config.slots[0].team
-    if (attack) send({ type: 'attack', ids: selected, target: hit.id })
-    else send({ type: advance ? 'advance' : 'move', ids: selected, ...pos })
+    if (attack) send({ type: 'attack', ids, target: hit.id })
+    else send({ type: advance ? 'advance' : 'move', ids, ...pos })
     v.mark = { ...pos, attack: !!attack, time: performance.now() }
     v.refresh()
   }
   function up(e: ReactPointer) {
     const v = view.current!,
       a = press.current
-    if (!a || e.button === 2) return
-    press.current = null
-    const end = local(e),
-      pos = v.position(end)
-    v.drag = undefined
-    v.refresh()
-    if (!live || e.button === 1) return
+    if (!a || a.id !== e.pointerId) return
+    move(e)
+    clearPress(e)
+    if (!live || a.button === 1) return
+    const pos = v.position(local(e))
+    if (a.button === 2) {
+      if (a.dragging) return
+      if (build) cancel()
+      else command(pos, e.shiftKey)
+      return
+    }
     const add = (ids: number[]) => select(e.shiftKey ? [...new Set([...selected, ...ids])] : ids)
-    if (distance(end, a.at) > 5) {
-      if (a.pan || build) return
+    if (a.dragging) {
+      if (a.touch) return
       const start = v.position(a.at)
       add(
         state.entities
           .filter(
             (u) =>
-              u.p === 0 &&
+              (!manual || u.p === 0) &&
               !building(u.kind) &&
               (u.x - pos.x) * (u.x - start.x) <= 0 &&
               (u.y - pos.y) * (u.y - start.y) <= 0,
@@ -204,8 +242,8 @@ export function Battlefield(props: Props) {
     const double =
       hit && lastClick.current.id === hit.id && performance.now() - lastClick.current.at < 350
     lastClick.current = { id: hit?.id ?? -1, at: performance.now() }
-    if (hit && double && hit.p === 0 && !building(hit.kind))
-      add(state.entities.filter((u) => u.p === 0 && u.kind === hit.kind).map((u) => u.id))
+    if (hit && double && (!manual || hit.p === 0) && !building(hit.kind))
+      add(state.entities.filter((u) => u.p === hit.p && u.kind === hit.kind).map((u) => u.id))
     else add(hit ? [hit.id] : [])
   }
   return (
@@ -217,25 +255,10 @@ export function Battlefield(props: Props) {
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
-        onPointerCancel={() => {
-          press.current = null
-          if (view.current) {
-            view.current.drag = undefined
-            view.current.refresh()
-          }
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          if (build) {
-            cancel()
-            return
-          }
-          const rect = e.currentTarget.getBoundingClientRect()
-          command(
-            view.current!.position({ x: e.clientX - rect.left, y: e.clientY - rect.top }),
-            e.shiftKey,
-          )
-        }}
+        onPointerCancel={clearPress}
+        onLostPointerCapture={clearPress}
+        onAuxClick={(e) => e.preventDefault()}
+        onContextMenu={(e) => e.preventDefault()}
       />
       <button
         type="button"
@@ -333,7 +356,7 @@ export function Battlefield(props: Props) {
           滚轮缩放
           <i />
           <Move size={16} />
-          拖动平移
+          中键或右键拖动平移
         </div>
       )}
       {live && (state.notice || build) && (

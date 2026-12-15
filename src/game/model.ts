@@ -50,6 +50,14 @@ export type Entity = Point & {
   queue: Kind[]
   work: number
 }
+export const canSeeIndicators = (config: Config, owner: number) => config.watch || owner === 0
+
+export function visibleTowerRange(config: Config, e: Entity) {
+  if (!canSeeIndicators(config, e.p) || !building(e.kind)) return
+  const { range } = defs[e.kind]
+  if (range > 0) return range
+}
+
 export type Player = { gold: number; alive: boolean; kills: number; error?: string }
 export type Effect = Point & {
   id: number
@@ -66,6 +74,10 @@ export type State = {
   winner: number | null
   notice: string
 }
+// Only the UI receives these goals. Scripts keep the original entity data.
+export type Goal = { type: 'move'; dest: number } | { type: 'attack'; target: number }
+export type Snapshot = State & { goals: Partial<Record<number, Goal>> }
+
 export type Order =
   | { type: 'build'; kind: Kind; x: number; y: number }
   | { type: 'train'; id: number; kind: Kind }

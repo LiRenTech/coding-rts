@@ -17,6 +17,7 @@ import {
   CAP,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  visibleTowerRange,
   type Config,
   type Entity,
   type State,
@@ -61,6 +62,7 @@ export function Match({ config, state, units, select, send, focus, build, place,
   const rows = summarizePlayers(state)
   const { army, income } = rows[0]
   const single = units.length === 1 ? units[0] : undefined
+  const range = single && visibleTowerRange(config, single)
   const factory = single?.p === 0 ? production[single.kind] : undefined
   const gold = state.players[0].gold
   function focusBase(p: number) {
@@ -172,6 +174,7 @@ export function Match({ config, state, units, select, send, focus, build, place,
               </div>
               <small>
                 生命值 {single.hp} / {defs[single.kind].hp}
+                {range && <> · 范围半径 {range} 格</>}
               </small>
             </div>
           </div>
@@ -220,8 +223,8 @@ export function Match({ config, state, units, select, send, focus, build, place,
         <p className="help-text">
           <MousePointer2 size={16} />
           {manual
-            ? '左键选择或框选，右键移动或攻击。点击工厂生产部队。'
-            : '点击玩家定位基地，点击单位查看状态。拖动地图平移，滚轮缩放。'}
+            ? '左键框选，右键点击移动或攻击。中键或右键拖动平移。'
+            : '左键选择或框选部队，中键或右键拖动平移。滚轮缩放。'}
         </p>
       </div>
       <div className="side-footer">
