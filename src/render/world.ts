@@ -2,9 +2,10 @@ import 'pixi.js/prepare'
 import { Application, Container, Sprite, Texture } from 'pixi.js'
 import { rotatingTop, interpolateAngle } from '../game/angles'
 import { Viewport } from './camera'
+import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
 import { Waves } from './waves'
 import { drawGoals, positionAt } from './goals'
-import { art, strategicIcon, type LayerArt } from './art'
+import { art, spriteScale, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
 import { building, defs, type Kind } from '../game/catalog'
 import {
@@ -17,6 +18,8 @@ import {
   cell,
   inside,
   placement,
+  isEnemyHQ,
+  HQ_PROTECTION_RADIUS,
   visibleTowerRange,
   clamp,
   teams,
@@ -62,6 +65,7 @@ export class World {
   private raf = 0
   private last = 0
   private waterFrame = -1
+  private placementError = ''
   private elapsed = 0
   drag?: { start: Point; end: Point }
   mouse?: Point
@@ -69,6 +73,7 @@ export class World {
   constructor(
     private host: HTMLDivElement,
     private report: (view: Viewport) => void,
+    private reportPlacement: (error: string) => void,
   ) {}
   private get size() {
     return this.view.size
@@ -180,16 +185,7 @@ export class World {
     const top = split ? new Sprite(this.texture(e.kind, e.p, 'top')) : undefined
     const icon = new Sprite(this.texture(e.kind, e.p, 'icon'))
     icon.anchor.set(0.5)
-    const scale =
-      e.kind === 'hq'
-        ? 1.23
-        : e.kind === 'mine'
-          ? 0.98
-          : building(e.kind)
-            ? 1.02
-            : e.kind === 'tank'
-              ? 0.95
-              : 1.03
+    const scale = spriteScale(e.kind)
     for (const s of [unit, shadow, top])
       if (s) {
         s.anchor.set(0.5)
@@ -263,6 +259,7 @@ export class World {
   update(f: Frame) {
     const mapChanged = f.map !== this.frame?.map
     const newState = f.state !== this.frame?.state
+    if (this.frame?.build && !f.build) this.mouse = undefined
     this.frame = f
     if (mapChanged) {
       this.loadGround(f.map)
@@ -345,7 +342,7 @@ export class World {
     this.pieces.alpha = this.shadows.alpha = detail
     this.symbols.visible = detail < 1
     this.symbols.alpha = 1 - detail
-    const { state, live, config, selected, build, map } = this.frame,
+    const { state, live, config, selected, build } = this.frame,
       c = this.hud
     c.clearRect(0, 0, this.width, this.height)
     const ring = (pt: Point, r: number, color: string, ratio = 1, fill?: string) => {
@@ -362,6 +359,12 @@ export class World {
     }
     const selectedSet = new Set(selected)
     if (live) {
+      if (build) {
+        drawBuildGrid(c, this.view)
+        for (const e of state.entities) {
+          if (isEnemyHQ(config, 0, e)) ring(e, HQ_PROTECTION_RADIUS, '#ff5958', 1, '#ff183f50')
+        }
+      }
       this.drawTowerRanges(selectedSet)
       drawGoals(c, this.view, state.goals, selectedSet, this.tokens, blend)
     }
@@ -382,6 +385,8 @@ export class World {
       if (top) top.visible = unit.visible
       if (!visible) continue
       const selectedUnit = selectedSet.has(e.id)
+      const box = selectedUnit && building(e.kind) ? buildingBox(this.view, pos, e.kind) : undefined
+      if (box) drawBuildingBox(c, box)
       if (icon.visible) {
         const pixels =
           e.kind === 'hq'
@@ -391,7 +396,7 @@ export class World {
               : clamp(s * 2, 5, 14)
         icon.scale.set(pixels / 32 / this.view.zoom)
         icon.position.set(pos.x * S, pos.y * S)
-        if (far && selectedUnit) ring(pos, (pixels * 0.62 + 2) / s, '#f3ffb6')
+        if (far && selectedUnit && !box) ring(pos, (pixels * 0.62 + 2) / s, '#f3ffb6')
       }
       if (unit.visible) {
         unit.position.set(pos.x * S, pos.y * S)
@@ -408,10 +413,12 @@ export class World {
         const off = defs[e.kind].layer === 'air' ? 8 : 3
         shadow.position.set(unit.x + off * 0.64, unit.y + off)
         shadow.rotation = unit.rotation
-        if (!far && selectedUnit) ring(pos, building(e.kind) ? 1.93 : 0.99, '#efffaf', 0.82, '#cefb6133')
+        if (!far && selectedUnit && !box) ring(pos, 0.99, '#efffaf', 0.82, '#cefb6133')
       }
       if (e.kind === 'hq' && (live || s < 4.5)) {
-        const by = y - ((1 - detail) * Math.max(20, s * 2.7 + 11) + detail * (s * 2.3 + 10))
+        const by = box
+          ? box.y - 21
+          : y - ((1 - detail) * Math.max(20, s * 2.7 + 11) + detail * (s * 2.3 + 10))
         c.font = 'bold 12px system-ui,sans-serif'
         c.textAlign = 'center'
         c.textBaseline = 'middle'
@@ -451,7 +458,9 @@ export class World {
       }
       if (live && (!far || selectedUnit) && (e.hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
         const w = clamp(s * (building(e.kind) ? 2.7 : 1.45), 18, 90)
-        const y1 = y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
+        const y1 = box
+          ? box.y - (e.queue.length ? 11 : 8)
+          : y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
         c.fillStyle = '#0e1922'
         c.fillRect(x - w / 2 - 1, y1 - 1, w + 2, 5)
         c.fillStyle = e.hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
@@ -482,6 +491,10 @@ export class World {
         if (fx.type === 'boom') {
           ring(fx, 0.42 + age * 0.22, '#ff9c38', 1, '#f4702c')
           ring(fx, 0.3 + age * 0.12, '#fff8ae', 1, '#ffdb59')
+        } else if (fx.type === 'construction') {
+          const box = buildingBox(this.view, fx)
+          c.fillStyle = colors[fx.p] + '44'
+          c.fillRect(box.x, box.y, box.width, box.height)
         } else ring(fx, 0.45 + age * 0.12, colors[fx.p])
       }
       c.globalAlpha = 1
@@ -491,23 +504,26 @@ export class World {
       if (age > 1) this.mark = undefined
       else ring(this.mark, 0.18 + age * 0.75, this.mark.attack ? '#ff5638' : '#d9ff63', 0.8)
     }
+    let placementError = ''
     if (build && this.mouse && !this.drag) {
       const p = this.position(this.mouse)
       if (inside(p.x, p.y)) {
         const snap = cell(idx(p.x, p.y)),
-          valid = !placement(map, state, 0, build, snap),
           pt = this.screen(snap)
-        ring(snap, 1.7, valid ? '#c3ff7e' : '#ff504e', 0.9, valid ? '#bcff7466' : '#ff504e66')
+        placementError = placement(this.frame, 0, build, snap)
+        const sprite = this.texture(build, 0).source.resource
+        const size = sprite.width * this.view.zoom * spriteScale(build)
+        c.save()
+        c.imageSmoothingEnabled = false
         c.globalAlpha = 0.8
-        c.drawImage(
-          this.texture(build, 0).source.resource,
-          pt.x - 2 * this.size,
-          pt.y - 2 * this.size,
-          4 * this.size,
-          4 * this.size,
-        )
-        c.globalAlpha = 1
+        c.drawImage(sprite, pt.x - size / 2, pt.y - size / 2, size, size)
+        c.restore()
+        drawBuildingBox(c, buildingBox(this.view, snap, build), !placementError)
       }
+    }
+    if (this.placementError !== placementError) {
+      this.placementError = placementError
+      this.reportPlacement(placementError)
     }
     this.shadeMapEdges()
     if (this.drag) {

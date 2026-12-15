@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { buildingBox } from '../src/render/buildGrid'
 import { Viewport } from '../src/render/camera'
 import { Engine } from '../src/game/engine'
 import { W, H, distance } from '../src/game/model'
@@ -91,4 +92,30 @@ test('sidebar resizes keep manual zoom and camera focus, including an in-progres
   view.resize(1050, 834)
   assert.deepEqual(view.center, base)
   assert.equal(view.zoom, 2)
+})
+
+test('building frames follow tile edges during zoom, including the off-centre starting buildings', () => {
+  const view = new Viewport()
+  view.resize(1050, 834)
+  view.focus({ x: 56.5, y: 35.5 }, 1.5, true)
+  const site = { x: 64.5, y: 40.5 }
+  assert.equal(buildingBox(view, site, 'hq').width, 5 * view.size)
+  assert.equal(buildingBox(view, site, 'factory').width, 3 * view.size)
+  view.scaleTo(view.min, { x: 207, y: 390 })
+  for (let i = 0; i < 70; i++) {
+    view.step(1 / 60)
+    for (const [kind, point] of [
+      ['hq', { x: 56.5, y: 35.5 }],
+      ['factory', { x: 60.2, y: 35.75 }],
+      ['mine', { x: 53.05, y: 36.5 }],
+      ['turret', site],
+    ] as const) {
+      const box = buildingBox(view, point, kind)
+      const start = view.position(box)
+      const end = view.position({ x: box.x + box.width, y: box.y + box.height })
+      for (const edge of [start.x, start.y, end.x, end.y])
+        assert.ok(Math.abs(Math.round(edge) - edge) < 1e-7)
+      assert.ok(start.x < point.x && point.x < end.x && start.y < point.y && point.y < end.y)
+    }
+  }
 })

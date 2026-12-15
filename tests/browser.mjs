@@ -163,6 +163,7 @@ try {
   await page.locator('button.seed').click()
   await page.locator('.seed-bar input').fill('427681')
   await title('应用种子')
+  await choose('P3 阵营', 'A 队')
   await click('开始对局')
   await page.waitForTimeout(950)
   await changedArea({ x: 459, y: 84, width: 112, height: 83 })
@@ -220,6 +221,28 @@ try {
   await page.locator('.item').filter({ hasText: '小坦克' }).click()
   await page.waitForSelector('.queue')
   await page.mouse.click(...coords(0, 0))
+  const checkGrid = (visible) =>
+    page.waitForFunction((show) => {
+      const hud = document.querySelectorAll('.stage canvas')[1]
+      const ctx = hud.getContext('2d')
+      const alpha = (u, v) =>
+        ctx.getImageData(hud.width / 2 + u * 24, hud.height / 2 + v * 24, 1, 1).data[3]
+      return (
+        alpha(-8, -6) === 0 && [alpha(-8.5, -6), alpha(-8, -6.5)].every((a) => (show ? a > 10 : a === 0))
+      )
+    }, visible)
+  // At 150%, the HQ frame spans five cells. Its corners lie outside the old ellipse.
+  await page.waitForFunction(() => {
+    const hud = document.querySelectorAll('.stage canvas')[1]
+    return hud.getContext('2d').getImageData(hud.width / 2 - 60, hud.height / 2 - 60, 1, 1).data[3] > 200
+  })
+  await checkGrid(false)
+  await page.locator('.items').getByText('机枪炮塔').click()
+  await checkGrid(true)
+  await page.mouse.move(...coords(8, 4))
+  await snap('build-grid')
+  await page.mouse.click(...coords(8, 4), { button: 'right' })
+  await checkGrid(false)
   await page.locator('.items').getByText('机枪炮塔').click()
   await drag('right', coords(2, 1), coords(5, 2))
   await drag('middle', coords(5, 2), coords(2, 1))
@@ -230,6 +253,7 @@ try {
   // On this seed the tile 18 columns east is open ground, beyond the old HQ radius.
   await page.mouse.click(...coords(18, -5))
   await page.waitForFunction(() => !document.querySelector('.placing'))
+  await checkGrid(false)
   await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
   await title('单步推进')
   await snap('manual')
@@ -264,6 +288,41 @@ try {
   const [enemyBase, enemyUnit] = await page.evaluate(() =>
     ['hq', 'tank'].map((kind) => window.simulation.entities.find((e) => e.p === 1 && e.kind === kind)),
   )
+  // Only the two enemy bases should be shaded. Check both sides of the circular edge.
+  const checkZones = (visible) =>
+    page.waitForFunction((show) => {
+      const hud = document.querySelectorAll('.stage canvas')[1]
+      const ctx = hud.getContext('2d')
+      const size = Math.min(hud.width / 224, hud.height / 168)
+      return window.simulation.entities
+        .filter((e) => e.kind === 'hq')
+        .every((base) => {
+          const red = (dx, dy) => {
+            const u = hud.width / 2 + (base.x + dx - 112) * size
+            const v = hud.height / 2 + (base.y + dy - 84) * size
+            const [r, g, , a] = ctx.getImageData(u, v, 1, 1).data
+            return r > 180 && g < 100 && a > 40
+          }
+          return red(10, 10) === (show && (base.p === 1 || base.p === 3)) && !red(13, 13)
+        })
+    }, visible)
+  await page.locator('.items').getByText('机枪炮塔').click()
+  const protectedSite = overview({ x: enemyBase.x - 7, y: enemyBase.y - 5 })
+  await page.mouse.move(...protectedSite)
+  await checkZones(true)
+  const blocked = page.getByText('敌方大本营保护区内禁止建造', { exact: true })
+  await blocked.waitFor()
+  await snap('protection-zones')
+  const gold = await page.locator('.funds b').innerText()
+  await page.mouse.click(...protectedSite)
+  assert.equal(await page.locator('.funds b').innerText(), gold)
+  assert.ok(await page.locator('.placing').isVisible())
+  const openSite = overview({ x: enemyBase.x, y: enemyBase.y - 20 })
+  await page.mouse.move(...openSite)
+  await page.getByText('点击放置机枪炮塔 · 右键取消', { exact: true }).waitFor()
+  await page.mouse.click(...openSite, { button: 'right' })
+  await page.locator('.toast').waitFor({ state: 'detached' })
+  await checkZones(false)
   await page.keyboard.press('q')
   for (const target of [enemyUnit, enemyBase]) {
     await page.mouse.click(...overview(target), { button: 'right' })
@@ -324,7 +383,6 @@ try {
   await team.click()
   await page.getByText('参战玩家').click()
   assert.equal(await page.getByRole('listbox').count(), 0)
-  await choose('P3 阵营', 'A 队')
   await choose('P4 阵营', 'B 队')
   await choose('P2 阵营', 'A 队')
   await choose('P4 阵营', 'A 队')
@@ -464,7 +522,7 @@ try {
   await touch.close()
   assert.deepEqual(errors, [])
   console.log(
-    'Browser checks passed: seeded map, mouse gestures, goal lines, construction, production, alliances, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
+    'Browser checks passed: seeded map, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, construction, production, alliances, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
   )
 } finally {
   await browser.close()

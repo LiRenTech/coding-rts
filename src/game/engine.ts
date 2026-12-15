@@ -10,6 +10,7 @@ import {
   inside,
   distance,
   canEnter,
+  areEnemies,
   canSeeIndicators,
   placement,
   CAP,
@@ -85,7 +86,7 @@ export class Engine {
     return this.tasks.get(id)?.dest !== undefined
   }
   isEnemy(p: number, q: number) {
-    return this.config.slots[p].team !== this.config.slots[q].team
+    return areEnemies(this.config, p, q)
   }
   private byId(id: number) {
     return this.state.entities.find((e) => e.id === id)
@@ -103,7 +104,7 @@ export class Engine {
     if (cmd.type === 'build') {
       if (!inside(cmd.x, cmd.y) || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) return
       const pos = cell(idx(cmd.x, cmd.y))
-      const err = placement(this.map, st, p, cmd.kind, pos)
+      const err = placement(this, p, cmd.kind, pos)
       if (err) return this.warn(p, err)
       player.gold -= defs[cmd.kind].cost
       this.effect('construction', this.add(p, cmd.kind, pos))

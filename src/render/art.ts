@@ -3,6 +3,18 @@ import { colors } from '../game/model'
 import { canvas, rect, poly } from './ground'
 
 export type LayerArt = 'whole' | 'body' | 'top'
+export function spriteScale(kind: Kind) {
+  return kind === 'hq'
+    ? 1.23
+    : kind === 'mine'
+      ? 0.98
+      : building(kind)
+        ? 1.02
+        : kind === 'tank'
+          ? 0.95
+          : 1.03
+}
+
 export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
   const large = building(kind)
   const c = canvas(large ? 64 : 36, large ? 64 : 36)
@@ -37,8 +49,10 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
     b(x + 2, y + h - 1, w - 4, 1, '#23313e77')
   }
   if (large) {
-    c.translate(32, 34)
-    const size = kind === 'hq' ? 24 : ['factory', 'port', 'airfield'].includes(kind) ? 21 : 16
+    const factory = kind === 'factory' || kind === 'port' || kind === 'airfield'
+    // Keep the tall factory roofs and foundations centred in the three-tile preview.
+    c.translate(32, factory ? 31 : 34)
+    const size = kind === 'hq' ? 24 : factory ? 21 : 16
     b(-size + 1, -size + 10, size * 2 + 4, size * 2 - 5, '#172f35a0')
     panel(-size, -size + 6, size * 2, 2 * size - 6, steel, dark, light)
     b(-size + 2, -size + 8, 2 * size - 4, 2 * size - 10, '#56606a')
@@ -75,7 +89,7 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
       shape(dk, 11, -32, 17, -32, 22, -30, 27, -30, 27, -22, 22, -22, 17, -24, 11, -24)
       shape(paint, 11, -32, 17, -32, 22, -30, 27, -30, 27, -24, 22, -24, 17, -26, 11, -26)
       b(11, -32, 6, 1, hi)
-    } else if (kind === 'factory' || kind === 'port' || kind === 'airfield') {
+    } else if (factory) {
       panel(-18, -13, 36, 24, steel, ink, light)
       if (kind === 'airfield') {
         panel(-16, -15, 32, 27, dark, ink, paint)

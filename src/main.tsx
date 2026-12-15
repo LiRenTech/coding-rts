@@ -72,9 +72,11 @@ function App() {
     confirmLeave(false)
   }
   function send(order: Order) {
-    simulation.send(order)
-    if (order.type === 'build' && !placement(map, state, 0, order.kind, cell(idx(order.x, order.y))))
+    if (order.type === 'build') {
+      if (placement({ map, state, config }, 0, order.kind, cell(idx(order.x, order.y)))) return
       place(undefined)
+    }
+    simulation.send(order)
   }
 
   const handleKey = useEffectEvent((e: KeyboardEvent) => {

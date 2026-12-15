@@ -3,7 +3,7 @@ import { EditorView, basicSetup } from 'codemirror'
 import { javascript } from '@codemirror/lang-javascript'
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as tag } from '@lezer/highlight'
-import { W, H } from '../game/model'
+import { W, H, HQ_PROTECTION_RADIUS } from '../game/model'
 import { sample } from '../ai/sample'
 import { CodeXml, Save, RotateCcw, X } from 'lucide-react'
 
@@ -80,9 +80,10 @@ export default function Editor({
 {type: "train", id: 2, kind: "heavy"}
 {type: "build", kind: "airfield", x: 14, y: 18}`}</pre>
         <p>
-          地图 {W} × {H}，左上角为原点。可在全图建造，建筑数量不限。海军工厂建在水面，其他建筑建在平地。
-          建筑有 hq、mine、factory、airfield、port、turret、cannon、aa。陆军 tank / heavy，空军 heli /
-          bomber / jet，海军 ship / cruiser / sub。
+          地图 {W} × {H}，左上角为原点。建筑中心与每座敌方大本营的距离必须大于 hqProtectionRadius（
+          {HQ_PROTECTION_RADIUS} 格）。建筑数量不限。海军工厂建在水面，其他建筑建在平地。 建筑有
+          hq、mine、factory、airfield、port、turret、cannon、aa。陆军 tank / heavy，空军 heli / bomber /
+          jet，海军 ship / cruiser / sub。
         </p>
       </details>
       <footer>

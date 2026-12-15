@@ -1,7 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { BookOpen, X, Trophy, RotateCcw } from 'lucide-react'
 import { defs } from '../game/catalog'
-import { teams, TICKS_PER_SECOND, QUEUE_LIMIT, type Config, type State } from '../game/model'
+import {
+  teams,
+  HQ_PROTECTION_RADIUS,
+  TICKS_PER_SECOND,
+  QUEUE_LIMIT,
+  type Config,
+  type State,
+} from '../game/model'
 import { Select } from './Select'
 
 const Editor = lazy(() => import('./Editor'))
@@ -61,7 +68,10 @@ export function Guide({ close }: { close: () => void }) {
         <h3>建造与生产</h3>
         <p>
           大本营每秒提供 {defs.hq.income} 金币，每座金矿每秒提供 {defs.mine.income}{' '}
-          金币。全图均可建造，建筑数量不限。
+          金币。建筑数量不限。选择建筑后会显示网格，绿色矩形表示可以放置，红色表示当前位置不可用。
+          红色阴影是敌方大本营的禁建区，半径 {HQ_PROTECTION_RADIUS} 格。大本营被摧毁后，该区域解除限制。
+        </p>
+        <p>
           海军工厂建在水面，其他建筑建在平地，建筑之间要留出间距。选中己方工厂可生产单位，每座工厂最多排队
           {QUEUE_LIMIT} 个。桥面通车，桥下通船，高山禁止通行。
         </p>

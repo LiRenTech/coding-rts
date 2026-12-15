@@ -5,7 +5,7 @@ import {
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
 import { building } from '../game/catalog'
-import { W, H, TICKS_PER_SECOND, type Order } from '../game/model'
+import { W, H, HQ_PROTECTION_RADIUS, TICKS_PER_SECOND, type Order } from '../game/model'
 import type { Engine } from '../game/engine'
 
 export async function sandbox(source: string, wasmLocation?: string) {
@@ -53,6 +53,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
       const data = {
         width: W,
         height: H,
+        hqProtectionRadius: HQ_PROTECTION_RADIUS,
         time: tick / TICKS_PER_SECOND,
         me,
         gold: players[me].gold,

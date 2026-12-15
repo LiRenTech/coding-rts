@@ -30,7 +30,7 @@ export function runBuiltin(engine: Engine, p: number) {
           y = home.y + Math.sin(angle) * radius
         if (!inside(x, y)) continue
         const pos = cell(idx(x, y))
-        if (!placement(engine.map, st, p, kind, pos)) {
+        if (!placement(engine, p, kind, pos)) {
           engine.order(p, { type: 'build', kind, ...pos })
           return
         }

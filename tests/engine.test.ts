@@ -15,6 +15,7 @@ import {
   canEnter,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  HQ_PROTECTION_RADIUS,
   type Style,
 } from '../src/game/model'
 
@@ -113,8 +114,8 @@ test('ownership, gold, friendly targets, production and bounds', () => {
   assert.equal(u.x, x)
 })
 test('buildings can exceed the old per-kind caps across the map and every mine earns gold', () => {
-  const e = game(2)
-  const remote = e.map.starts[1]
+  const e = game(4, 427681, 2)
+  const remote = e.map.starts[2] // A distant ally's HQ does not restrict placement.
   const player = e.state.players[0]
   player.gold = 10000
   for (const dx of [-7, -4, -1, 2, 5, 8]) {
@@ -133,12 +134,12 @@ test('buildings can exceed the old per-kind caps across the map and every mine e
 test('global placement still checks terrain, map edges, occupied sites and cost', () => {
   const e = game(2)
   const { players, entities } = e.state
-  const land = { x: e.map.starts[1].x, y: e.map.starts[1].y - 5 }
+  const land = { x: e.map.starts[0].x, y: e.map.starts[0].y - 5 }
   const water = cell(e.map.tiles.indexOf(Tile.Water))
   const rock = cell(e.map.tiles.indexOf(Tile.Rock))
   assert.ok(rock.x >= 0)
   const before = entities.length
-  for (const point of [water, rock, e.map.starts[1], { x: W, y: 0 }, { x: -1, y: 5 }]) {
+  for (const point of [water, rock, e.map.starts[0], { x: W, y: 0 }, { x: -1, y: 5 }]) {
     e.order(0, { type: 'build', kind: 'mine', ...point })
   }
   e.order(0, { type: 'build', kind: 'port', ...land })
@@ -147,6 +148,40 @@ test('global placement still checks terrain, map edges, occupied sites and cost'
   e.order(0, { type: 'build', kind: 'mine', ...land })
   assert.equal(entities.length, before)
   assert.equal(players[0].gold, defs.mine.cost - 1)
+})
+
+test('HQ protection follows teams, includes the snapped boundary and ends with each HQ', () => {
+  const e = game(4, 427681, 2)
+  e.config.watch = false
+  const { state, map } = e
+  const [home, enemy, , otherEnemy] = map.starts
+  const site = { x: enemy.x, y: enemy.y - 5 }
+  const edge = { x: enemy.x + HQ_PROTECTION_RADIUS, y: enemy.y }
+  const before = state.entities.length
+  e.order(0, { type: 'build', kind: 'cannon', ...site })
+  assert.equal(state.notice, '敌方大本营保护区内禁止建造')
+  // The raw pointer is just outside the circle, but the chosen cell is on it.
+  e.order(0, { type: 'build', kind: 'turret', x: edge.x + 0.45, y: edge.y })
+  e.order(1, { type: 'build', kind: 'mine', x: home.x, y: home.y - 5 })
+  map.tiles[idx(otherEnemy.x, otherEnemy.y - 6)] = Tile.Water
+  e.order(0, { type: 'build', kind: 'port', x: otherEnemy.x, y: otherEnemy.y - 6 })
+  assert.equal(state.entities.length, before)
+  assert.equal(state.fx.length, 0)
+  assert.deepEqual(
+    state.players.map((pl) => pl.gold),
+    [480, 480, 480, 480],
+  )
+
+  // Moving one cell tangentially takes the center outside the circle.
+  e.order(0, { type: 'build', kind: 'turret', x: edge.x, y: edge.y + 1 })
+  assert.equal(state.players[0].gold, 480 - defs.turret.cost)
+  const hq = state.entities.find((u) => u.p === 1 && u.kind === 'hq')!
+  hq.hp = 0
+  e.step()
+  e.order(0, { type: 'build', kind: 'turret', ...site })
+  assert.equal(state.players[0].gold, 480 - 2 * defs.turret.cost)
+  e.order(2, { type: 'build', kind: 'factory', x: otherEnemy.x, y: otherEnemy.y + 5 })
+  assert.equal(state.players[2].gold, 480)
 })
 
 test('the built-in AI can expand beyond crowded starting terrain', () => {

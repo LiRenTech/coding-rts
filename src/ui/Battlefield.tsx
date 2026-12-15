@@ -22,7 +22,7 @@ import { gameAudio } from '../audio'
 import { MAX_ZOOM } from '../render/camera'
 import { World, type Frame } from '../render/world'
 import { building, defs } from '../game/catalog'
-import { distance, inside, type Entity, type Point, type Order } from '../game/model'
+import { areEnemies, distance, inside, type Entity, type Point, type Order } from '../game/model'
 
 const DRAG_THRESHOLD = 5
 type Press = {
@@ -52,9 +52,11 @@ export function Battlefield(props: Props) {
   const zoomLabel = useRef<HTMLElement>(null),
     minus = useRef<HTMLButtonElement>(null),
     plus = useRef<HTMLButtonElement>(null)
+  const [placementError, setPlacementError] = useState('')
   const [editing, setEditing] = useState(false),
     [error, setError] = useState('')
   const { map, live, state, config, selected, select, build, send, cancel } = props
+  const notice = build ? placementError || '点击放置' + defs[build].name + ' · 右键取消' : state.notice
   const sidebarLabel = props.sidebarOpen ? '折叠侧栏' : '展开侧栏'
   const manual = live && !config.watch && state.players[0].alive
   useImperativeHandle(props.ref, () => ({
@@ -67,13 +69,17 @@ export function Battlefield(props: Props) {
   }))
   useEffect(() => {
     const el = host.current!,
-      v = new World(el, (view) => {
-        const { zoom, min } = view
-        gameAudio.setView(view)
-        if (zoomLabel.current) zoomLabel.current.textContent = Math.round(zoom * 100) + '%'
-        if (minus.current) minus.current.disabled = zoom <= min + 0.0001
-        if (plus.current) plus.current.disabled = zoom >= MAX_ZOOM
-      })
+      v = new World(
+        el,
+        (view) => {
+          const { zoom, min } = view
+          gameAudio.setView(view)
+          if (zoomLabel.current) zoomLabel.current.textContent = Math.round(zoom * 100) + '%'
+          if (minus.current) minus.current.disabled = zoom <= min + 0.0001
+          if (plus.current) plus.current.disabled = zoom >= MAX_ZOOM
+        },
+        setPlacementError,
+      )
     view.current = v
     v.init().catch((e) => setError(e.message))
     function wheel(e: WheelEvent) {
@@ -193,7 +199,7 @@ export function Battlefield(props: Props) {
     if (!ids.length) return
     const v = view.current!,
       hit = pick(pos)
-    const attack = hit && config.slots[hit.p].team !== config.slots[0].team
+    const attack = hit && areEnemies(config, 0, hit.p)
     if (attack) send({ type: 'attack', ids, target: hit.id })
     else send({ type: advance ? 'advance' : 'move', ids, ...pos })
     v.mark = { ...pos, attack: !!attack, time: performance.now() }
@@ -254,6 +260,12 @@ export function Battlefield(props: Props) {
         aria-label="游戏地图"
         onPointerDown={down}
         onPointerMove={move}
+        onPointerLeave={(e) => {
+          // Keep the last tap's placement feedback visible until the next tap or cancellation.
+          if (press.current || !view.current || (build && e.pointerType === 'touch')) return
+          view.current.mouse = undefined
+          if (build) view.current.refresh()
+        }}
         onPointerUp={up}
         onPointerCancel={clearPress}
         onLostPointerCapture={clearPress}
@@ -359,11 +371,7 @@ export function Battlefield(props: Props) {
           中键或右键拖动平移
         </div>
       )}
-      {live && (state.notice || build) && (
-        <div className="toast glass">
-          {state.notice || (build && '点击放置' + defs[build].name + ' · 右键取消')}
-        </div>
-      )}
+      {live && notice && <div className="toast glass">{notice}</div>}
     </main>
   )
 }

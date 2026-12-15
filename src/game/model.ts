@@ -4,6 +4,7 @@ export const TICKS_PER_SECOND = 10
 export const TICK_MS = 1000 / TICKS_PER_SECOND
 export const QUEUE_LIMIT = 5
 export const CAP = 65
+export const HQ_PROTECTION_RADIUS = 16
 export const W = 224,
   H = 168
 export const colors = [
@@ -50,6 +51,12 @@ export type Entity = Point & {
   queue: Kind[]
   work: number
 }
+export const areEnemies = (config: Config, p: number, q: number) =>
+  config.slots[p].team !== config.slots[q].team
+
+export const isEnemyHQ = (config: Config, p: number, e: Entity) =>
+  e.kind === 'hq' && e.hp > 0 && areEnemies(config, p, e.p)
+
 export const canSeeIndicators = (config: Config, owner: number) => config.watch || owner === 0
 
 export function visibleTowerRange(config: Config, e: Entity) {
@@ -89,9 +96,19 @@ export function canEnter(layer: Layer, tile: number) {
   if (layer === 'sea') return tile === Tile.Water || tile === Tile.Bridge
   return tile === Tile.Land || tile === Tile.Bridge
 }
-export function placement(map: Terrain, state: State, p: number, kind: Kind, pos: Point): string {
+
+type BuildContext = { map: Terrain; state: State; config: Config }
+
+export function placement(
+  { map, state, config }: BuildContext,
+  p: number,
+  kind: Kind,
+  pos: Point,
+): string {
   if (!structures.includes(kind)) return '无效的建筑'
   if (!inside(pos.x, pos.y)) return '超出地图边界'
+  if (state.entities.some((e) => isEnemyHQ(config, p, e) && distance(e, pos) <= HQ_PROTECTION_RADIUS))
+    return '敌方大本营保护区内禁止建造'
   const water = kind === 'port'
   if (map.tiles[idx(pos.x, pos.y)] !== (water ? Tile.Water : Tile.Land))
     return water ? '海军工厂需要建在水面' : '只能在平地建造'
