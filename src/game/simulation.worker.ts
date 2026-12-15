@@ -1,0 +1,77 @@
+import { Engine } from './engine'
+import type { Config, Order } from './model'
+import type { sandbox } from '../ai/sandbox'
+import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
+
+type Request =
+  | { type: 'start'; config: Config }
+  | { type: 'order'; order: Order }
+  | { type: 'speed'; speed: number }
+  | { type: 'step' }
+let engine: Engine,
+  speed = 1,
+  ready = false
+const bots = new Map<number, Awaited<ReturnType<typeof sandbox>>>()
+let timer: ReturnType<typeof setTimeout>
+function fail(p: number, err: unknown) {
+  engine.state.players[p].error = err instanceof Error ? err.message : '脚本异常'
+  bots.get(p)?.close()
+  bots.delete(p)
+}
+function tick() {
+  const st = engine.state
+  if (st.tick % 10 === 0)
+    engine.config.slots.forEach((slot, p) => {
+      if ((!engine.config.watch && p === 0) || !st.players[p].alive) return
+      if (slot.style !== 'custom') engine.bot(p)
+      else {
+        try {
+          bots.get(p)?.step(engine, p)
+        } catch (err) {
+          fail(p, err)
+        }
+      }
+    })
+  engine.step()
+}
+function schedule() {
+  clearTimeout(timer)
+  if (!ready || !speed || engine.state.winner !== null) return
+  timer = setTimeout(
+    () => {
+      for (let i = 0; i < Math.max(1, speed / 2) && engine.state.winner === null; i++) tick()
+      self.postMessage(engine.state)
+      schedule()
+    },
+    100 / Math.min(speed, 2),
+  )
+}
+self.onmessage = async ({ data }: MessageEvent<Request>) => {
+  if (data.type === 'start') {
+    engine = new Engine(data.config)
+    const config = data.config
+    await Promise.all(
+      config.slots.map(async (slot, p) => {
+        if (slot.style !== 'custom' || (!config.watch && p === 0)) return
+        try {
+          const { sandbox } = await import('../ai/sandbox')
+          bots.set(p, await sandbox(slot.code, new URL(wasmUrl, self.location.href).href))
+        } catch (err) {
+          fail(p, err)
+        }
+      }),
+    )
+    ready = true
+    self.postMessage(engine.state)
+    schedule()
+  } else if (data.type === 'speed') {
+    speed = data.speed
+    schedule()
+  } else if (data.type === 'order' && !engine.config.watch) {
+    engine.order(0, data.order)
+    self.postMessage(engine.state)
+  } else if (data.type === 'step' && ready && !speed && engine.state.winner === null) {
+    tick()
+    self.postMessage(engine.state)
+  }
+}

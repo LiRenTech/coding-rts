@@ -1,0 +1,40 @@
+{
+  "name": "coding-rts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "npm run build && node tests/browser.mjs",
+    "format": "prettier --write src tests vite.config.ts"
+  },
+  "dependencies": {
+    "@codemirror/lang-javascript": "^6.2.4",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.0",
+    "codemirror": "^6.0.2",
+    "lucide-react": "^0.540.0",
+    "pixi.js": "^8.13.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "@fontsource/rajdhani": "^5.2.6",
+    "@jitl/quickjs-wasmfile-release-sync": "0.31.0",
+    "quickjs-emscripten-core": "0.31.0",
+    "@codemirror/language": "6.13.1",
+    "@lezer/highlight": "1.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "playwright-core": "^1.55.0",
+    "prettier": "^3.6.2"
+  }
+}
