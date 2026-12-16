@@ -19,3 +19,22 @@ function onTick({ me, units, enemies, gold, time }) {
   }
   return orders
 }`
+
+// Standalone example for the construction chapter of the manual.
+export const mineExample = `function onTick(state) {
+  const mines = state.units.filter(u => u.kind === "mine")
+  if (mines.length >= 2) return []
+
+  const home = state.units.find(u => u.kind === "hq")
+  if (!home) return []
+
+  // 依次尝试右、下、左、上四个位置，找到一处就返回。
+  for (const [dx, dy] of [[6, 0], [0, 6], [-6, 0], [0, -6]]) {
+    const x = home.x + dx
+    const y = home.y + dy
+    if (state.canBuild("mine", x, y)) {
+      return [{ type: "build", kind: "mine", x, y }]
+    }
+  }
+  return []
+}`

@@ -1,21 +1,24 @@
 import { Engine } from './engine'
 import { runBuiltin } from '../ai/builtin'
 import { TICKS_PER_SECOND, TICK_MS, type Config, type Order } from './model'
-import type { sandbox } from '../ai/sandbox'
+import { sandbox } from '../ai/sandbox'
+import { testScript } from '../ai/testScript'
 import wasmUrl from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
 
 export type SimulationRequest =
   | { type: 'start'; config: Config }
+  | { type: 'test'; config: Config; p: number; source: string }
   | { type: 'order'; order: Order }
   | { type: 'speed'; speed: number }
   | { type: 'step' }
+const wasmLocation = new URL(wasmUrl, self.location.href).href
 let engine: Engine,
   speed = 1,
   ready = false
 const bots = new Map<number, Awaited<ReturnType<typeof sandbox>>>()
 let timer: ReturnType<typeof setTimeout>
 function fail(p: number, err: unknown) {
-  engine.state.players[p].error = err instanceof Error ? err.message : '脚本异常'
+  engine.state.players[p].error = err instanceof Error ? err.message.slice(0, 140) : '脚本异常'
   bots.get(p)?.close()
   bots.delete(p)
 }
@@ -48,6 +51,10 @@ function schedule() {
   )
 }
 self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
+  if (data.type === 'test') {
+    self.postMessage(await testScript(data.config, data.p, data.source, wasmLocation))
+    return
+  }
   if (data.type === 'start') {
     engine = new Engine(data.config)
     const config = data.config
@@ -55,8 +62,7 @@ self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
       config.slots.map(async (slot, p) => {
         if (slot.controller !== 'custom' || (!config.watch && p === 0)) return
         try {
-          const { sandbox } = await import('../ai/sandbox')
-          bots.set(p, await sandbox(slot.code, new URL(wasmUrl, self.location.href).href))
+          bots.set(p, await sandbox(slot.code, wasmLocation))
         } catch (err) {
           fail(p, err)
         }

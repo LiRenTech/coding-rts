@@ -18,10 +18,12 @@ export function Modal({
   children,
   close,
   large,
+  label,
 }: {
   children: ReactNode
   close?: () => void
   large?: boolean
+  label?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -30,8 +32,11 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      aria-label={label}
       className={large ? 'wide' : ''}
       onCancel={(e) => {
+        // Escape belongs to the top dialog, even when it is nested in the editor.
+        e.stopPropagation()
         e.preventDefault()
         close?.()
       }}
@@ -92,6 +97,13 @@ export function Guide({ close }: { close: () => void }) {
           对局设置中点击“编写 AI 脚本”，为指定玩家保存 JavaScript
           策略。每秒执行一次，脚本若报错或超时会停止，并在玩家列表显示原因。
         </p>
+        <p>
+          编辑器里的「获取 AI 提示词」可以帮你请外部 AI 编写脚本。也可以打开
+          <a className="manual-link" href="./api.html" target="_blank" rel="noopener">
+            API 手册
+          </a>
+          ，对照示例自己写。
+        </p>
       </article>
       <footer>
         <button className="primary" onClick={close}>
@@ -114,27 +126,31 @@ export function ScriptDialog({
   edit: (p?: number) => void
 }) {
   const closeEditor = () => edit(undefined)
+  const p = editor
+  const drafts = useRef(new Map<string, string>())
   const items: [string, string][] = []
   config.slots.forEach(({ team }, i) => {
-    if (config.watch || i !== 0) items.push([String(i), playerName(config.slots[i], i) + ' · ' + teams[team] + ' 队'])
+    if (config.watch || i !== 0)
+      items.push([String(i), playerName(config.slots[i], i) + ' · ' + teams[team] + ' 队'])
   })
   return (
     <Modal close={closeEditor} large>
-      <div className="edit-slot">
-        <Select label="脚本玩家" items={items} value={editor} change={(s) => edit(Number(s))} />
-      </div>
       <Suspense fallback={<article>正在加载编辑器…</article>}>
         <Editor
-          key={editor}
-          name={playerName(config.slots[editor], editor)}
-          value={config.slots[editor].code}
+          key={p}
+          p={p}
+          playerSelect={
+            <div className="edit-slot">
+              <Select label="脚本玩家" items={items} value={p} change={(s) => edit(Number(s))} />
+            </div>
+          }
+          drafts={drafts.current}
+          config={config}
           close={closeEditor}
           save={(code) => {
             change({
               ...config,
-              slots: config.slots.map((s, i) =>
-                i === editor ? { ...s, controller: 'custom', code } : s,
-              ),
+              slots: config.slots.map((s, i) => (i === p ? { ...s, controller: 'custom', code } : s)),
             })
             closeEditor()
           }}

@@ -2,54 +2,101 @@ import {
   newQuickJSWASMModuleFromVariant as newQuickJSWASMModule,
   newVariant,
   type QuickJSContext,
+  type QuickJSHandle,
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
-import { building } from '../game/catalog'
-import { W, H, HQ_PROTECTION_RADIUS, TICKS_PER_SECOND, type Order } from '../game/model'
+import { building, defs, type Kind } from '../game/catalog'
+import {
+  W,
+  H,
+  HQ_PROTECTION_RADIUS,
+  TICKS_PER_SECOND,
+  cell,
+  idx,
+  inside,
+  placement,
+  type Order,
+} from '../game/model'
 import type { Engine } from '../game/engine'
+import { scriptLimits } from './limits'
 
 export async function sandbox(source: string, wasmLocation?: string) {
   const mod = await newQuickJSWASMModule(
     wasmLocation ? newVariant(RELEASE_SYNC, { wasmLocation }) : RELEASE_SYNC,
   )
   const vm = mod.newContext()
-  vm.runtime.setMemoryLimit(16 * 1024 * 1024)
-  vm.runtime.setMaxStackSize(512 * 1024)
+  vm.runtime.setMemoryLimit(scriptLimits.memoryMiB * 1024 * 1024)
+  vm.runtime.setMaxStackSize(scriptLimits.stackKiB * 1024)
   let until = 0
   vm.runtime.setInterruptHandler(() => performance.now() > until)
-  function run(js: string) {
-    until = performance.now() + 25
-    const result: ReturnType<QuickJSContext['evalCode']> = vm.evalCode(js)
+  function unwrap(result: ReturnType<QuickJSContext['evalCode']>) {
     if (result.error) {
-      let message = '脚本异常'
+      const error = new Error('脚本异常')
       try {
         const err = vm.dump(result.error)
-        message = String(err?.message ?? err).slice(0, 140)
+        error.message = String(err?.message ?? err).slice(0, 1200)
+        if (typeof err?.name === 'string') error.name = err.name.slice(0, 80)
+        // Retain the guest stack for editor diagnostics, never the host's call stack.
+        error.stack = typeof err?.stack === 'string' ? err.stack.slice(0, 2000) : ''
       } finally {
         result.error.dispose()
       }
-      throw new Error(performance.now() > until ? '代码运行超时' : message)
+      if (performance.now() > until) error.message = '代码运行超时'
+      throw error
     }
-    try {
-      return vm.getString(result.value)
-    } finally {
-      result.value.dispose()
-    }
+    return result.value
   }
+
+  // Compile once per seat. Pass snapshots as data, never as executable source.
+  let invoke: QuickJSHandle
   try {
-    if (source.length > 32000) throw new Error('脚本过长')
-    run(source + '\n;if (typeof onTick !== "function") throw Error("请定义 onTick 函数"); "ok"')
+    if (source.length > scriptLimits.sourceLength) throw new Error('脚本过长')
+    until = performance.now() + scriptLimits.milliseconds
+    unwrap(
+      vm.evalCode(
+        source + '\n;if (typeof onTick !== "function") throw Error("请定义 onTick 函数")',
+        'player.js',
+      ),
+    ).dispose()
+    invoke = unwrap(
+      vm.evalCode(`(json, canBuild) => {
+      const state = JSON.parse(json)
+      state.canBuild = canBuild
+      return JSON.stringify(onTick(state) ?? [])
+    }`),
+    )
   } catch (err) {
     vm.dispose()
     throw err
   }
+
+  let active: { engine: Engine; me: number } | undefined
+  const canBuild = vm.newFunction('canBuild', (kind, x, y) => {
+    if (
+      !active ||
+      !kind ||
+      !x ||
+      !y ||
+      vm.typeof(kind) !== 'string' ||
+      vm.typeof(x) !== 'number' ||
+      vm.typeof(y) !== 'number'
+    )
+      return vm.false
+    const a = vm.getNumber(x),
+      b = vm.getNumber(y)
+    if (!inside(a, b)) return vm.false
+    const error = placement(active.engine, active.me, vm.getString(kind) as Kind, cell(idx(a, b)))
+    return error ? vm.false : vm.true
+  })
+
   return {
     close() {
+      canBuild.dispose()
+      invoke.dispose()
       vm.dispose()
     },
     step(engine: Engine, me: number) {
       const { entities, tick, players } = engine.state
-      const view = entities.map((u) => ({ ...u, building: building(u.kind) }))
       const data = {
         width: W,
         height: H,
@@ -57,14 +104,42 @@ export async function sandbox(source: string, wasmLocation?: string) {
         time: tick / TICKS_PER_SECOND,
         me,
         gold: players[me].gold,
-        units: view.filter((u) => u.p === me),
-        enemies: view.filter((u) => engine.isEnemy(me, u.p)),
+        defs,
+        units: entities
+          .filter((u) => u.p === me)
+          .map((u) => ({
+            ...u,
+            building: building(u.kind),
+            hasDestination: engine.hasDestination(u.id),
+          })),
+        enemies: entities
+          .filter((u) => engine.isEnemy(me, u.p))
+          .map((u) => ({
+            ...u,
+            building: building(u.kind),
+          })),
       }
-      const raw = run('JSON.stringify(onTick(' + JSON.stringify(data) + ') ?? [])')
-      if (raw.length > 32768) throw new Error('单次指令过长')
+      const input = vm.newString(JSON.stringify(data))
+      let raw: string
+      try {
+        active = { engine, me }
+        until = performance.now() + scriptLimits.milliseconds
+        const output = unwrap(vm.callFunction(invoke, vm.undefined, input, canBuild))
+        try {
+          raw = vm.getString(output)
+        } finally {
+          output.dispose()
+        }
+      } finally {
+        active = undefined
+        input.dispose()
+      }
+      if (raw.length > scriptLimits.outputLength) throw new Error('单次指令过长')
       const commands: Order[] = JSON.parse(raw)
       if (!Array.isArray(commands)) throw new Error('onTick 应返回指令数组')
-      for (const cmd of commands.slice(0, 64)) engine.order(me, cmd)
+      const submitted = commands.slice(0, scriptLimits.orders)
+      for (const cmd of submitted) engine.order(me, cmd)
+      return submitted.length
     },
   }
 }

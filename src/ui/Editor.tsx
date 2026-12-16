@@ -1,32 +1,55 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { EditorView, basicSetup } from 'codemirror'
 import { javascript } from '@codemirror/lang-javascript'
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as tag } from '@lezer/highlight'
-import { W, H, HQ_PROTECTION_RADIUS } from '../game/model'
+import { playerName, type Config } from '../game/model'
+import { Select } from './Select'
 import { sample } from '../ai/sample'
-import { CodeXml, Save, RotateCcw, X } from 'lucide-react'
+import { ArrowUpRight, BookOpen, CodeXml, Play, Save, RotateCcw, Sparkles, X } from 'lucide-react'
+import { PromptDialog } from './PromptDialog'
+import { ScriptTest, useScriptTest } from './ScriptTest'
 
 export default function Editor({
-  value,
+  config,
+  drafts,
+  playerSelect,
   save,
   close,
-  name,
+  p,
 }: {
-  value: string
+  config: Config
+  drafts: Map<string, string>
+  playerSelect: ReactNode
   save: (v: string) => void
   close: () => void
-  name: string
+  p: number
 }) {
+  const slot = config.slots[p]
+  const { trial, setTrial } = useScriptTest(config, p)
+  const running = trial && !trial.result
+  const [promptOpen, showPrompt] = useState(false)
+  const [source, setSource] = useState<'custom' | 'sample'>('custom')
+  const original = source === 'sample' ? sample : slot.code
+  const draftKey = p + ':' + source
   const ref = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null)
   useEffect(() => {
     const v = new EditorView({
       parent: ref.current!,
-      doc: value,
+      doc: drafts.get(draftKey) ?? original,
       extensions: [
         basicSetup,
         javascript(),
+        EditorView.updateListener.of(({ docChanged }) => {
+          if (docChanged) setTrial(undefined)
+        }),
+        EditorView.clipboardInputFilter.of((text, state) => {
+          // Some chat clients copy a fenced block even when asked for plain JS.
+          if (state.selection.main.to - state.selection.main.from !== state.doc.length) return text
+          const block = /^\s*```(?:javascript|js)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(text)
+          return block && !block[1].includes('```') ? block[1] : text
+        }),
         syntaxHighlighting(
           HighlightStyle.define([
             { tag: tag.keyword, color: '#cf9bf6' },
@@ -57,51 +80,103 @@ export default function Editor({
       ],
     })
     editor.current = v
-    return () => v.destroy()
-  }, [value])
+    return () => {
+      drafts.set(draftKey, v.state.doc.toString())
+      v.destroy()
+    }
+  }, [drafts, draftKey, original, setTrial])
   return (
     <>
       <div className="dialog-title">
-        <CodeXml />{name} · AI 脚本
+        <CodeXml />
+        <span>{playerName(slot, p)} · AI 脚本</span>
+        {playerSelect}
         <button className="icon" title="关闭" onClick={close}>
           <X />
         </button>
       </div>
+      <div className="script-source">
+        <Select
+          label="脚本来源"
+          items={[
+            ['custom', '自编 AI'],
+            ['sample', '入门示例'],
+          ]}
+          value={source}
+          change={(v) => {
+            setTrial(undefined)
+            setSource(v as typeof source)
+          }}
+        />
+        <a
+          className="secondary manual-link"
+          href="./api.html"
+          target="_blank"
+          rel="noopener"
+          title="在新标签页打开 API 手册"
+        >
+          <BookOpen /> API 手册 <ArrowUpRight size={14} />
+        </a>
+        <button className="secondary prompt-open" onClick={() => showPrompt(true)}>
+          <Sparkles /> 获取 AI 提示词
+        </button>
+      </div>
       <div className="editor" ref={ref} />
-      <details className="api">
-        <summary>JavaScript 指令参考</summary>
-        <p>
-          每游戏秒调用一次 onTick，返回最多 64 条指令。units 为己方实体，enemies 为敌方实体。每项含
-          id、kind、x、y、hp、angle、aim、queue 和 building。width 和 height 是地图宽高。
-        </p>
-        <pre>{`{type: "move" | "advance", ids: [4,5], x: 32, y: 24}
-{type: "attack", ids: [4], target: 7}
-{type: "stop", ids: [4]}
-{type: "train", id: 2, kind: "heavy"}
-{type: "build", kind: "airfield", x: 14, y: 18}`}</pre>
-        <p>
-          地图 {W} × {H}，左上角为原点。建筑中心与每座敌方大本营的距离必须大于 hqProtectionRadius（
-          {HQ_PROTECTION_RADIUS} 格）。建筑数量不限。海军工厂建在水面，其他建筑建在平地。 建筑有
-          hq、mine、factory、airfield、port、turret、cannon、aa。陆军 tank / heavy，空军 heli / bomber /
-          jet，海军 ship / cruiser / sub。
-        </p>
-      </details>
+      {trial?.result && (
+        <ScriptTest
+          result={trial.result}
+          close={() => setTrial(undefined)}
+          locate={(number) => {
+            const v = editor.current!
+            const line = v.state.doc.line(number)
+            v.dispatch({ selection: { anchor: line.from, head: line.to }, scrollIntoView: true })
+            v.focus()
+          }}
+        />
+      )}
       <footer>
         <button
-          className="secondary"
+          className="secondary restore"
+          title="恢复原稿"
+          aria-label="恢复原稿"
           onClick={() => {
             const v = editor.current!
-            v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: sample } })
+            v.dispatch({
+              changes: { from: 0, to: v.state.doc.length, insert: original },
+              selection: { anchor: 0 },
+              scrollIntoView: true,
+            })
           }}
         >
           <RotateCcw />
-          恢复示例
+          <span>恢复原稿</span>
+        </button>
+        <span className="save-note">保存将覆盖该玩家的自编脚本，原版预设不变。</span>
+        <button
+          className="secondary test-run"
+          title="按当前地图和分队试跑开局 10 秒，不保存代码"
+          disabled={running}
+          onClick={() => setTrial({ source: editor.current!.state.doc.toString() })}
+        >
+          <Play />
+          {running ? '测试中…' : '测试运行'}
         </button>
         <button className="primary" onClick={() => save(editor.current!.state.doc.toString())}>
           <Save />
           保存并使用
         </button>
       </footer>
+      {promptOpen && (
+        <PromptDialog
+          close={() => showPrompt(false)}
+          replace={() => {
+            showPrompt(false)
+            const v = editor.current!
+            v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } })
+            requestAnimationFrame(() => v.focus())
+          }}
+        />
+      )}
     </>
   )
 }

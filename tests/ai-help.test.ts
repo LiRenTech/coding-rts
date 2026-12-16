@@ -1,0 +1,61 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { defaultStrategy, promptFor } from '../src/ai/prompt'
+import { commands } from '../src/ai/reference'
+import { mineExample, sample } from '../src/ai/sample'
+import { sandbox } from '../src/ai/sandbox'
+import { defs, production } from '../src/game/catalog'
+import { TICKS_PER_SECOND } from '../src/game/model'
+import { Engine } from '../src/game/engine'
+import { newSlot } from '../src/ui/settings'
+
+test('the copy-ready prompt includes the live catalogue, production rules and both train forms', () => {
+  const prompt = promptFor('  ')
+  assert.ok(prompt.includes(defaultStrategy))
+  assert.match(prompt, /function onTick\(state\)/)
+  for (const [kind, d] of Object.entries(defs)) {
+    assert.ok(prompt.includes(`${kind} ${d.name} ${d.layer} ${d.cost} ${d.hp} `))
+  }
+  for (const [factory, kinds] of Object.entries(production)) {
+    assert.ok(prompt.includes(factory + ' 只能生产 ' + kinds.join('、')))
+  }
+  const orders = commands.flatMap((c) => c.examples)
+  assert.deepEqual(orders.map((order) => order.type).sort(), [
+    'advance',
+    'attack',
+    'build',
+    'move',
+    'stop',
+    'train',
+    'train',
+  ])
+  for (const order of orders) assert.ok(prompt.includes(JSON.stringify(order)))
+  const custom = promptFor('  优先造船  ')
+  assert.equal(custom, prompt.replace(defaultStrategy, '优先造船'))
+})
+
+test('the manual opening produces two tanks and advances at six seconds in QuickJS', async (t) => {
+  const engine = new Engine({ seed: 427681, watch: true, slots: [0, 1].map(newSlot) })
+  const bot = await sandbox(sample)
+  t.after(() => bot.close())
+  for (let second = 0; second <= 6; second++) {
+    if (second) for (let i = 0; i < TICKS_PER_SECOND; i++) engine.step()
+    bot.step(engine, 0)
+    const tanks = engine.state.entities.filter((e) => e.p === 0 && e.kind === 'tank')
+    assert.equal(tanks.length, 3 + Math.floor(second / 3))
+    assert.ok(tanks.every((tank) => engine.hasDestination(tank.id) === (second === 6)))
+  }
+})
+
+test('the placement example adds a second mine and stops even with more gold', async (t) => {
+  const engine = new Engine({ seed: 427681, watch: true, slots: [0, 1].map(newSlot) })
+  const bot = await sandbox(mineExample)
+  t.after(() => bot.close())
+  const mines = () => engine.state.entities.filter((e) => e.p === 0 && e.kind === 'mine')
+  bot.step(engine, 0)
+  assert.equal(mines().length, 2)
+  engine.state.players[0].gold = 1000
+  bot.step(engine, 0)
+  assert.equal(mines().length, 2)
+  assert.equal(engine.state.players[0].gold, 1000)
+})
