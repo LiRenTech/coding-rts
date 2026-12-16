@@ -48,23 +48,25 @@ test('shards tumble, bounce lower and settle independently of how often they are
   }
 })
 
-test('an HQ hit ends play immediately while eliminated buildings fall in a visual cascade', () => {
+test('the last qualifying losses end play while remaining mines fall in a visual cascade', () => {
   const game = new Engine({
     seed: 20,
     watch: true,
     slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'medium', code: '' })),
   })
   const hq = game.state.entities.find((e) => e.kind === 'hq' && e.p === 1)!
-  hq.hp = 0
+  for (const unit of game.state.entities) {
+    if (unit.p === 1 && unit.kind !== 'mine') unit.hp = 0
+  }
   game.step()
   assert.equal(game.state.winner, 0)
   assert.ok(game.state.entities.every((e) => e.p !== 1))
   const fx = game.state.fx.filter((f) => f.type === 'boom')
   const hit = fx.find((f) => f.kind === 'hq')!
-  const factory = fx.find((f) => f.kind === 'factory')!
+  const mine = fx.find((f) => f.kind === 'mine')!
   assert.equal(hit.source, hq.id)
   assert.equal(destructionTick(hit), game.state.tick)
-  assert.ok(destructionTick(factory) > hit.tick)
+  assert.ok(destructionTick(mine) > hit.tick)
   const view = new Destructions()
   view.update(0, fx)
   assert.ok(view.destroyed(hq.id, hit.tick))

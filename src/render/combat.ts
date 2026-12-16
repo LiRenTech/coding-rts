@@ -19,6 +19,7 @@ type Shot = Extract<Effect, { type: 'shot' }>
 // Pixel travel and recovery time in simulation ticks. The fast pullback
 // and slower eased return move only the barrel layer, never the chassis.
 const kicks: Partial<Record<Attacker, [number, number]>> = {
+  hq: [6, 3.2],
   turret: [3.8, 0.97],
   cannon: [11, 4.6],
   aa: [2.6, 2.2],
@@ -83,7 +84,12 @@ function projectile(c: Pen, p: Projectile, size: number, age: number, color: num
     c.fillRect(x, y, w, h)
   }
   const tail = Math.min(1, age * 1.4)
-  if (style === 'tracer') {
+  if (p.kind === 'hq') {
+    const length = Math.min(72, distance(p.start, p) * 16) * tail
+    bar(-length, -2, length, 4, '#66eaff66')
+    bar(-length, -0.75, length, 1.5, '#bfffff')
+    bar(-5, -1.5, 7, 3, '#fff')
+  } else if (style === 'tracer') {
     bar(-16 * tail, -1.4, 16 * tail, 2.8, '#e961168c')
     bar(-9 * tail, -1, 9 * tail, 2, '#ffb32a')
     bar(-3, -1.5, 5, 3, '#fff9ac')
@@ -221,7 +227,8 @@ export class CombatView {
       if (fx.type === 'boom' && building(fx.kind)) continue
       // The worker may batch a complete short flight into a single snapshot.
       if (fx.type === 'impact' && age < 0) flight(fx.projectile, fx.tick)
-      if (age < 0 || fx.type === 'construction' || fx.type === 'ready') continue
+      if (age < 0 || fx.type === 'buildStart' || fx.type === 'construction' || fx.type === 'ready')
+        continue
       if (fx.type === 'impact' && fx.hits.some((hit) => this.destructions.destroyed(hit.id, fx.tick)))
         continue
       const { x, y } = view.screen(fx)

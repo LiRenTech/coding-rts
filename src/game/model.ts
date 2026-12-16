@@ -1,10 +1,11 @@
-import { building, defs, structures, type Kind, type Layer } from './catalog'
+import { building, defs, type Kind, type Layer } from './catalog'
 
 export const TICKS_PER_SECOND = 10
 export const TICK_MS = 1000 / TICKS_PER_SECOND
 export const QUEUE_LIMIT = 15
 export const CAP = 65
-export const HQ_PROTECTION_RADIUS = 16
+export const HQ_PROTECTION_RADIUS = defs.hq.range
+export const BUILD_RANGE = 6
 export const W = 224,
   H = 168
 export const colors = [
@@ -64,19 +65,25 @@ export type Entity = Point & {
   hp: number
   angle: number
   aim: number
+  buildRemaining: number
   queue: Kind[]
   work: number
 }
+export function buildProgress(entity: Entity) {
+  const total = defs[entity.kind].seconds * TICKS_PER_SECOND
+  return entity.buildRemaining ? (total - entity.buildRemaining) / total : 1
+}
+
 export const areEnemies = (config: Config, p: number, q: number) =>
   config.slots[p].team !== config.slots[q].team
 
 export const isEnemyHQ = (config: Config, p: number, e: Entity) =>
-  e.kind === 'hq' && e.hp > 0 && areEnemies(config, p, e.p)
+  e.kind === 'hq' && !e.buildRemaining && e.hp > 0 && areEnemies(config, p, e.p)
 
 export const canSeeIndicators = (config: Config, owner: number) => config.watch || owner === 0
 
 export function visibleTowerRange(config: Config, e: Entity) {
-  if (!canSeeIndicators(config, e.p) || !building(e.kind)) return
+  if (!canSeeIndicators(config, e.p) || !building(e.kind) || e.buildRemaining) return
   const { range } = defs[e.kind]
   if (range > 0) return range
 }
@@ -106,27 +113,28 @@ export type Effect = Point & {
     | { type: 'shot'; source: number; kind: Attacker; angle: number }
     | { type: 'impact'; projectile: Projectile; hits: Hit[] }
     | { type: 'boom'; source: number; kind: Kind; aim: number; eliminated: boolean }
-    | { type: 'construction' | 'ready'; source: number }
+    | { type: 'buildStart' | 'construction' | 'ready'; source: number }
   )
 export type State = {
   tick: number
   players: Player[]
   entities: Entity[]
-  // Unique construction centres, retained even after a building is destroyed.
-  clearedSites: number[]
+  // Keep cleared footprints after destruction, including upgrades to a larger HQ.
+  clearedSites: { site: number; kind: Kind }[]
   projectiles: Projectile[]
   fx: Effect[]
   winner: number | null
   notice: string
 }
-// Only the UI receives these goals. Scripts keep the original entity data.
-export type Goal = { type: 'move'; dest: number } | { type: 'attack'; target: number }
+// The UI receives visible order lines. Scripts only get their own destination flags and build targets.
+export type Goal = { type: 'move'; dest: number } | { type: 'attack' | 'build'; target: number }
 export type Snapshot = State & { goals: Partial<Record<number, Goal>> }
 
+type Selection = { id: number } | { ids: number[] }
 export type Order =
-  | { type: 'build'; kind: Kind; x: number; y: number }
-  | { type: 'train'; id: number; kind: Kind }
-  | { type: 'train'; ids: number[]; kind: Kind }
+  | (Selection & Point & { type: 'build'; kind: Kind })
+  | { type: 'assist'; ids: number[]; target: number }
+  | (Selection & { type: 'train'; kind: Kind })
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'move' | 'advance'; ids: number[]; x: number; y: number }
   | { type: 'stop'; ids: number[] }
@@ -134,25 +142,4 @@ export function canEnter(layer: Layer, tile: number) {
   if (layer === 'air') return tile !== Tile.Rock
   if (layer === 'sea') return tile === Tile.Water || tile === Tile.Bridge
   return tile === Tile.Land || tile === Tile.Bridge
-}
-
-type BuildContext = { map: Terrain; state: State; config: Config }
-
-export function placement(
-  { map, state, config }: BuildContext,
-  p: number,
-  kind: Kind,
-  pos: Point,
-): string {
-  if (!structures.includes(kind)) return '无效的建筑'
-  if (!inside(pos.x, pos.y)) return '超出地图边界'
-  if (state.entities.some((e) => isEnemyHQ(config, p, e) && distance(e, pos) <= HQ_PROTECTION_RADIUS))
-    return '敌方大本营保护区内禁止建造'
-  const water = kind === 'port'
-  if (map.tiles[idx(pos.x, pos.y)] !== (water ? Tile.Water : Tile.Land))
-    return water ? '海军工厂需要建在水面' : '只能在平地建造'
-  if (state.entities.some((e) => building(e.kind) && distance(e, pos) < (e.kind === 'hq' ? 3.2 : 2.6)))
-    return '距离其他建筑太近'
-  if (state.players[p].gold < defs[kind].cost) return '金币不足'
-  return ''
 }

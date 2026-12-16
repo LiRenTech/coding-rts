@@ -1,25 +1,17 @@
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import {
-  BookOpen,
-  Volume2,
-  VolumeX,
-  Maximize,
-  Minimize,
-  Play,
-  Pause,
-  StepForward,
-  Timer,
-  Eye,
-} from 'lucide-react'
+import { BookOpen, Maximize, Minimize, Play, Pause, StepForward, Timer, Eye } from 'lucide-react'
 import '@fontsource/rajdhani/latin-700.css'
 import './style.css'
-import { gameAudio } from './audio'
-import { building, type Kind } from './game/catalog'
-import { placement, cell, idx, Tile, TICKS_PER_SECOND, type Controller, type Order } from './game/model'
+import { VolumeControl } from './ui/VolumeControl'
+import { isBuilder, type Kind } from './game/catalog'
+import { planBuild } from './game/construction'
+import { Tile, TICKS_PER_SECOND, type Controller, type Order } from './game/model'
 import { Battlefield, type Camera } from './ui/Battlefield'
 import { Setup } from './ui/Setup'
 import { Match } from './ui/Match'
+import { StrengthBar } from './ui/StrengthBar'
+import { summarizePlayers } from './ui/playerStats'
 import { Guide, ScriptDialog, LeaveDialog, ResultDialog, FailureDialog } from './ui/Dialogs'
 import { useSettings } from './ui/settings'
 import { useSimulation } from './ui/useSimulation'
@@ -34,18 +26,20 @@ function App() {
   const { config, change } = useSettings()
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [selected, setSelected] = useState<number[]>([]),
-    [build, place] = useState<Kind>()
+    [blueprint, place] = useState<Kind>()
   const [editor, edit] = useState<{ p: number; source: Controller }>(),
     [guide, help] = useState(false),
     [leave, confirmLeave] = useState(false)
-  const [audio, mute] = useState(true),
-    [full, fullscreen] = useState(false)
+  const [full, fullscreen] = useState(false)
   const cam = useRef<Camera>(null)
   const simulation = useSimulation(config, guide || leave)
   const { map, state, live, finished, paused, speed, failure } = simulation
   const selection = new Set(selected)
   const units = state.entities.filter((e) => selection.has(e.id))
+  const builders = units.filter((e) => e.p === 0 && isBuilder(e.kind))
+  const build = builders.length && !config.watch ? blueprint : undefined
   const elapsed = formatTime(state.tick)
+  const rows = live ? summarizePlayers(state) : []
 
   useEffect(() => {
     const sync = () => fullscreen(!!document.fullscreenElement)
@@ -73,7 +67,7 @@ function App() {
   }
   function send(order: Order) {
     if (order.type === 'build') {
-      if (placement({ map, state, config }, 0, order.kind, cell(idx(order.x, order.y)))) return
+      if (typeof planBuild({ map, state, config }, 0, order) === 'string') return
       place(undefined)
     }
     simulation.send(order)
@@ -86,8 +80,7 @@ function App() {
       e.preventDefault()
       if (!e.repeat) simulation.togglePause()
     }
-    if (e.key.toLowerCase() === 'q' && !config.watch)
-      select(state.entities.filter((u) => u.p === 0 && !building(u.kind)).map((u) => u.id))
+    if (e.key.toLowerCase() === 'q' && !config.watch) select(rows[0].combat)
   })
   useEffect(() => {
     window.addEventListener('keydown', handleKey)
@@ -134,19 +127,10 @@ function App() {
             <span>操作指南</span>
           </button>
           <i />
-          <button
-            className="icon"
-            title={audio ? '关闭音效' : '开启音效'}
-            onClick={() => {
-              gameAudio.setEnabled(!audio)
-              mute(!audio)
-            }}
-          >
-            {audio ? <Volume2 /> : <VolumeX />}
-          </button>
+          <VolumeControl />
           {document.fullscreenEnabled && (
             <button
-              className="icon"
+              className="icon fullscreen"
               title={full ? '退出全屏' : '全屏'}
               onClick={() =>
                 full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
@@ -156,6 +140,7 @@ function App() {
             </button>
           )}
         </nav>
+        {live && <StrengthBar slots={config.slots} rows={rows} animate={state.tick > 0} />}
       </header>
       <div className="layout">
         <Battlefield
@@ -168,6 +153,7 @@ function App() {
           speed={simulation.effective}
           live={live}
           build={build}
+          builders={builders}
           selected={selected}
           seed={(seed) => change({ ...config, seed })}
           select={select}
@@ -186,6 +172,7 @@ function App() {
             <Match
               hasWater={map.tiles.includes(Tile.Water)}
               state={state}
+              rows={rows}
               config={config}
               units={units}
               select={select}

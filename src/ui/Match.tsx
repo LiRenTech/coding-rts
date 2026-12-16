@@ -1,21 +1,36 @@
-import { Coins, Focus, Crosshair, Hand, Users, MousePointer2, Flag, ChevronRight } from 'lucide-react'
-import { defs, production, building, structures, type Kind } from '../game/catalog'
+import {
+  Coins,
+  Focus,
+  Crosshair,
+  Hand,
+  Users,
+  MousePointer2,
+  Flag,
+  ChevronRight,
+  Hammer,
+} from 'lucide-react'
+import { defs, production, building, isBuilder, structures, type Kind } from '../game/catalog'
 import {
   colors,
   playerName,
   controllers,
   teams,
   CAP,
+  BUILD_RANGE,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  buildProgress,
   visibleTowerRange,
   type Config,
   type Entity,
-  type State,
+  distance,
+  canSeeIndicators,
+  type Snapshot,
   type Order,
   type Point,
 } from '../game/model'
 import { Soldier } from './Soldier'
+import type { PlayerStats } from './playerStats'
 import { portrait } from '../render/art'
 const images = new Map<string, string>()
 function icon(kind: Kind, p = 0) {
@@ -23,28 +38,11 @@ function icon(kind: Kind, p = 0) {
   return images.get(kind + p)
 }
 
-function summarizePlayers(state: State) {
-  const rows = state.players.map<{ base?: Entity; army: number[]; income: number; pending: number }>(
-    () => ({
-      army: [],
-      income: 0,
-      pending: 0,
-    }),
-  )
-  for (const e of state.entities) {
-    const row = rows[e.p]
-    if (e.kind === 'hq') row.base = e
-    if (!building(e.kind)) row.army.push(e.id)
-    row.pending += e.queue.length
-    row.income += defs[e.kind].income
-  }
-  return rows
-}
-
 interface Props {
   hasWater: boolean
   config: Config
-  state: State
+  state: Snapshot
+  rows: PlayerStats[]
   units: Entity[]
   send: (o: Order) => void
   select: (ids: number[]) => void
@@ -57,6 +55,7 @@ export function Match({
   hasWater,
   config,
   state,
+  rows,
   units,
   select,
   send,
@@ -66,10 +65,20 @@ export function Match({
   exit,
 }: Props) {
   const manual = !config.watch && state.players[0].alive
-  const rows = summarizePlayers(state)
-  const { army, income, pending } = rows[0]
+  const { army, combat, builders, income, pending } = rows[0]
+  const preferredBuilder = builders.find((u) => state.goals[u.id]?.type !== 'build') ?? builders[0]
   const remaining = Math.max(0, CAP - army.length - pending)
   const single = units.length === 1 ? units[0] : undefined
+  const percent = single ? Math.floor(buildProgress(single) * 100) : 0
+  const goal = single && state.goals[single.id]
+  const job = goal?.type === 'build' && state.entities.find((e) => e.id === goal.target)
+  const crew = single?.buildRemaining
+    ? state.entities.filter((e) => {
+        const task = state.goals[e.id]
+        return task?.type === 'build' && task.target === single.id
+      })
+    : []
+  const working = single ? crew.filter((e) => distance(e, single) <= BUILD_RANGE).length : 0
   const range = single && visibleTowerRange(config, single)
   const groups = new Map<Kind, Entity[]>()
   for (const unit of units) {
@@ -80,11 +89,13 @@ export function Match({
   const armySelection = units.filter((e) => e.p === 0 && !building(e.kind))
   const factory =
     groups.size === 1 && units.every((e) => e.p === 0) ? production[units[0].kind] : undefined
-  const queued = factory ? units.reduce((sum, e) => sum + e.queue.length, 0) : 0
-  const available = factory ? units.filter((e) => e.queue.length < QUEUE_LIMIT) : []
+  const finished = factory ? units.filter((unit) => !unit.buildRemaining) : []
+  const queued = finished.reduce((sum, unit) => sum + unit.queue.length, 0)
+  const available = finished.filter((unit) => unit.queue.length < QUEUE_LIMIT)
   const gold = state.players[0].gold
   function focusBase(p: number) {
-    const base = rows[p].base
+    const base =
+      rows[p].base ?? rows[p].builders[0] ?? state.entities.find((e) => e.id === rows[p].army[0])
     if (!base) return
     focus(base)
     select([base.id])
@@ -138,13 +149,13 @@ export function Match({
               {army.length} / {CAP}
             </div>
             <div className="quick">
-              <button className="secondary" onClick={() => select(army)}>
+              <button className="secondary" disabled={!combat.length} onClick={() => select(combat)}>
                 <Crosshair />
-                全选部队
+                全选战斗单位
               </button>
               <button className="secondary" onClick={() => focusBase(0)}>
                 <Focus />
-                回到基地
+                {rows[0].base ? '回到基地' : '定位部队'}
               </button>
             </div>
           </>
@@ -165,7 +176,11 @@ export function Match({
                 <button
                   className={'score-row ' + (pl.alive ? '' : 'out')}
                   disabled={!pl.alive}
-                  title={(!config.watch && !p ? '你' : controllers[slot.controller]) + ' · 定位大本营'}
+                  title={
+                    (!config.watch && !p ? '你' : controllers[slot.controller]) +
+                    ' · 定位' +
+                    (rows[p].base ? defs[rows[p].base.kind].name : '部队')
+                  }
                   onClick={() => focusBase(p)}
                 >
                   <span>
@@ -202,13 +217,52 @@ export function Match({
                   {playerName(config.slots[single.p], single.p)}
                 </b>
               </h3>
-              <div className="hp">
-                <span style={{ width: (100 * single.hp) / defs[single.kind].hp + '%' }} />
-              </div>
-              <small>
-                生命值 {single.hp} / {defs[single.kind].hp}
-                {range && <> · 范围半径 {range} 格</>}
-              </small>
+              {single.buildRemaining > 0 ? (
+                <>
+                  <div
+                    className="hp building-progress"
+                    role="progressbar"
+                    aria-label="建造进度"
+                    aria-valuenow={percent}
+                  >
+                    <span style={{ width: percent + '%' }} />
+                  </div>
+                  <small>
+                    {working || !canSeeIndicators(config, single.p)
+                      ? '建造中'
+                      : crew.length
+                        ? '赶往工地'
+                        : '施工暂停'}{' '}
+                    {percent}%
+                    {working > 0 && (
+                      <>
+                        {' '}
+                        · {working} 倍速 · 剩余{' '}
+                        {Math.ceil(single.buildRemaining / (working * TICKS_PER_SECOND))} 秒
+                      </>
+                    )}{' '}
+                    · 生命值 {single.hp}
+                  </small>
+                </>
+              ) : (
+                <>
+                  <div className="hp">
+                    <span style={{ width: (100 * single.hp) / defs[single.kind].hp + '%' }} />
+                  </div>
+                  <small>
+                    生命值 {single.hp} / {defs[single.kind].hp}
+                    {job && (
+                      <>
+                        {' '}
+                        · {distance(single, job) <= BUILD_RANGE ? '正在建造' : '正在前往'}
+                        {defs[job.kind].name}
+                      </>
+                    )}
+                    {range && <> · 范围半径 {range} 格</>}
+                    {defs[single.kind].income > 0 && <> · +{defs[single.kind].income} 金/秒</>}
+                  </small>
+                </>
+              )}
             </div>
           </div>
         ) : units.length > 0 ? (
@@ -231,27 +285,26 @@ export function Match({
             </div>
           </div>
         ) : null}
-        {manual && armySelection.length > 0 && (
-          <button
-            className="secondary stop"
-            onClick={() => send({ type: 'stop', ids: armySelection.map((e) => e.id) })}
-          >
-            <Hand />
-            停止移动
-          </button>
-        )}
         {manual && factory ? (
           <section className="items">
             <h3>
               生产部队{' '}
-              <small>
-                {single ? '队列' : '总队列'} {queued} / {QUEUE_LIMIT * units.length}
-              </small>
+              {finished.length > 0 && (
+                <small>
+                  {single ? '队列' : '总队列'} {queued} / {QUEUE_LIMIT * finished.length}
+                </small>
+              )}
             </h3>
-            {!single && (
+            {finished.length < units.length && (
+              <p className="batch-hint">
+                {units.length - finished.length} 座{units[0].kind === 'hq' ? '大本营' : '工厂'}
+                建造中，完工后才能排产
+              </p>
+            )}
+            {!single && finished.length === units.length && (
               <p className="batch-hint">
                 {!available.length
-                  ? '所有工厂队列已满'
+                  ? '所有生产队列已满'
                   : !remaining
                     ? '已达到单位上限'
                     : '每座最多加 1 个，按钮显示本次数量和总价'}
@@ -270,12 +323,37 @@ export function Match({
               </div>
             )}
           </section>
-        ) : manual ? (
+        ) : manual && armySelection.some((unit) => isBuilder(unit.kind)) ? (
           <section className="items">
-            <h3>建造建筑</h3>
+            <h3>
+              建造建筑<small>施工半径 {BUILD_RANGE} 格 · 圈外自动前往</small>
+            </h3>
+            <p className="batch-hint">右键点击己方工地即可加入施工，多人协作更快。</p>
             <div>{structures.map(row)}</div>
           </section>
+        ) : manual && preferredBuilder && !units.length ? (
+          <button
+            className="secondary stop"
+            onClick={() => {
+              select([preferredBuilder.id])
+              focus(preferredBuilder)
+            }}
+          >
+            <Hammer />
+            定位{defs[preferredBuilder.kind].name}
+          </button>
+        ) : manual && !builders.length ? (
+          <p className="help-text">请在大本营或陆军工厂生产建造者，也可以在海军工厂生产建造船。</p>
         ) : null}
+        {manual && armySelection.length > 0 && (
+          <button
+            className="secondary stop"
+            onClick={() => send({ type: 'stop', ids: armySelection.map((e) => e.id) })}
+          >
+            <Hand />
+            {armySelection.some((e) => state.goals[e.id]?.type === 'build') ? '停止施工' : '停止移动'}
+          </button>
+        )}
         <p className="help-text">
           <MousePointer2 size={16} />
           {manual

@@ -1,6 +1,10 @@
 import { clamp } from '../game/model'
 import { noise, stream } from '../game/random'
 
+export function terrainColor(hex: string) {
+  return 0xff000000 | parseInt(hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2), 16)
+}
+
 // Each row runs from cool to hot. Increasing rainfall replaces bare ground
 // with steppe, grass, then forest. Store the shaded colours in the
 // same byte order as ImageData so painting a pixel is a single table lookup.

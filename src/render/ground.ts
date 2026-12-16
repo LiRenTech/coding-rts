@@ -1,5 +1,6 @@
 import { noise, rng, stream } from '../game/random'
-import { climate, soil, treeSpecies, type Species } from './biomes'
+import { climate, soil, terrainColor, treeSpecies, type Species } from './biomes'
+import { mountainRelief, Surface, tintMountain } from './mountains'
 import { paintTree, type Tree } from './trees'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
 
@@ -34,99 +35,6 @@ export function poly(c: Ctx, color: string, points: number[]) {
     for (let i = 0; i < row.length; i += 2) c.fillRect(row[i], y, row[i + 1] - row[i] + 1, 1)
   }
 }
-function peak(c: Ctx, x: number, y: number, r: () => number) {
-  c.save()
-  c.translate(x, y)
-  const h = 16 + Math.floor(r() * 17),
-    w = 10 + Math.floor(r() * 6),
-    p = Math.floor(r() * 10) - 6
-  poly(c, '#364d3a80', [-w, -5, 0, -12, w + 7, -1, w + 2, 4, -w + 2, 2])
-  poly(c, '#3c4b48', [
-    -w - 2,
-    -2,
-    -w,
-    -11,
-    p - 4,
-    -h + 4,
-    p - 2,
-    -h,
-    p + 2,
-    -h,
-    p + 8,
-    -h + 9,
-    w,
-    -8,
-    w + 1,
-    0,
-    0,
-    2,
-    -w + 1,
-    0,
-  ])
-  poly(c, '#5d6b65', [-w, -3, -w + 1, -11, p - 2, -h + 1, p + 2, -h + 1, w, -7, w, -1, 0, -3])
-  poly(c, '#89918a', [
-    -w,
-    -6,
-    p - 2,
-    -h + 1,
-    p + 2,
-    -h + 1,
-    p + 2,
-    -h + 8,
-    p + 6,
-    -h + 12,
-    p + 3,
-    -h + 12,
-    -1,
-    -8,
-    -3,
-    -6,
-    -4,
-    -11,
-  ])
-  poly(c, '#adb1a0', [
-    -w,
-    -8,
-    p - 2,
-    -h + 1,
-    p + 2,
-    -h + 1,
-    p,
-    -h + 6,
-    p + 1,
-    -h + 9,
-    p - 2,
-    -h + 8,
-    p - 5,
-    -h + 13,
-    p - 4,
-    -h + 9,
-  ])
-  poly(c, '#d7d7b8', [
-    p - 7,
-    -h + 10,
-    p - 2,
-    -h + 1,
-    p + 2,
-    -h + 1,
-    p,
-    -h + 4,
-    p - 2,
-    -h + 5,
-    p - 2,
-    -h + 3,
-  ])
-  poly(c, '#4d5d59', [p + 4, -h + 9, w, -6, w, -1, w - 4, -4, w - 5, -2, 3, -7, 6, -6])
-  for (let i = 0; i < 7; i++) {
-    const a = Math.floor(r() * w * 2) - w,
-      b = -Math.floor(r() * 6)
-    rect(c, '#48594c', a, b, 3, 2)
-    rect(c, '#8d9a7c', a, b, 2, 1)
-  }
-  c.restore()
-}
-// Drawing thousands of individual pixel polygons stalls the lobby on
-// heavily forested or mountainous maps. Rasterize a small sheet per style.
 function sprites(
   scale: number,
   paint: (c: Ctx, x: number, y: number, r: () => number, variant: number) => void,
@@ -152,14 +60,6 @@ function sprites(
     const sx = Math.floor(variant * variants) * size
     c.drawImage(sheet.canvas, sx, 0, size, size, x - 24, y - 32, 48, 48)
   }
-}
-
-function distantPeak(c: Ctx, a: number, b: number, r: () => number) {
-  const h = 12 + Math.round(r() * 12)
-  poly(c, '#42584b', [a - 15, b + 7, a - 2, b - h, a + 3, b - h, a + 15, b + 7])
-  poly(c, '#75837a', [a - 13, b + 4, a, b - h + 1, a + 11, b + 4])
-  poly(c, '#a3ab9c', [a - 11, b + 4, a, b - h, a + 2, b + 3])
-  poly(c, '#e1e3c5', [a - 7, b - h + 9, a, b - h, a + 5, b - h + 7, a, b - h + 5])
 }
 
 function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolean, last: boolean) {
@@ -245,10 +145,8 @@ export function paintGround(
     dist = new Uint16Array(w * h).fill(1000)
   const pixels = c.createImageData(w, h),
     data = new Uint32Array(pixels.data.buffer)
-  const color = (hex: string) =>
-    0xff000000 | parseInt(hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2), 16)
   const { moisture, heat } = climate(map.seed)
-  const beach = ['e5cc7e', 'f4dc90', 'c69458', '956644', '644e37', 'b4eddb'].map(color)
+  const beach = ['e5cc7e', 'f4dc90', 'c69458', '956644', '644e37', 'b4eddb'].map(terrainColor)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const u = x / pitch - 0.5,
@@ -260,7 +158,10 @@ export function paintGround(
       const t =
         (1 - dy) * ((1 - dx) * get(i, j) + dx * get(i + 1, j)) +
         dy * ((1 - dx) * get(i, j + 1) + dx * get(i + 1, j + 1))
-      mask[y * w + x] = +(t + 0.15 * n(x * 0.14, y * 0.14) + 0.07 * n(x * 0.4, y * 0.4) > 0.495)
+      mask[y * w + x] =
+        t + 0.15 * n(x * 0.14, y * 0.14) + 0.07 * n(x * 0.4, y * 0.4) > 0.495
+          ? Surface.Land
+          : Surface.Water
     }
   // Chamfer distance to either side of the shoreline, in pixel units.
   for (let pass = 0; pass < 2; pass++) {
@@ -285,6 +186,7 @@ export function paintGround(
         )
     }
   }
+  mountainRelief(map, pitch, mask)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const i = y * w + x,
@@ -298,7 +200,7 @@ export function paintGround(
         const u = x / pitch,
           v = y / pitch
         const wet = moisture(u, v, d) + 0.075 * a + 0.035 * b + 0.02 * fine
-        data[i] =
+        const base =
           bank < 0.8
             ? beach[2]
             : bank < 3.1
@@ -306,6 +208,7 @@ export function paintGround(
               : bank < 4.4
                 ? beach[0]
                 : soil(wet, heat(u, v), g)
+        data[i] = mask[i] === Surface.Land ? base : tintMountain(base, mask[i])
       } else {
         // Break up parallel depth contours. Broad shoals and darker channels
         // remain visible at overview scale, even without animated ripples.
@@ -349,7 +252,7 @@ export function paintGround(
         rect(c, '#a5eac928', x, y - 1, width, 1)
         if (pair) rect(c, '#0d57662a', x + 2, y + offset, 1, 1)
       }
-    } else if (dist[i] > 18 * scale) {
+    } else if (mask[i] === Surface.Land && dist[i] > 18 * scale) {
       const light = r() < 0.43
       const u = x / pitch,
         v = y / pitch
@@ -377,25 +280,45 @@ export function paintGround(
   }
   c.save()
   c.scale(scale, scale)
-  const mountain = sprites(scale, compact ? distantPeak : peak)
   const tree = forest === 'bake' ? treeBrush(pitch) : undefined
   const trees: Tree[] = []
+  const plant = (sapling: Tree) => {
+    if (tree) tree(c, sapling)
+    else trees.push(sapling)
+  }
   // Keep coverage independent of sprite choices, including in the worker
   // that skips trees but still needs to know where to put small rocks.
   const cover = stream(map.seed, 118)
   const grow = stream(map.seed, 119)
-  // Draw small groves and peaks back to front.
+  const alpine = stream(map.seed, 120)
   for (let row = 0; row < H; row++)
     for (let col = 0; col < W; col++) {
       const i = row * W + col,
         pos = cell(i),
         x = pos.x * S,
         y = pos.y * S
+      if (tiles[i] !== Tile.Land && tiles[i] !== Tile.Rock) continue
+      const bank = dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] / (3 * scale)
       if (tiles[i] === Tile.Rock) {
-        mountain(c, x + Math.round(r() * 8 - 4), y + Math.round(r() * 6), r())
-        if (!compact && r() < 0.32) mountain(c, x + 6, y + 9, r())
-      } else if (tiles[i] === Tile.Land) {
-        const bank = dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] / (3 * scale)
+        if (forest === 'skip') continue
+        const wet = moisture(pos.x, pos.y, bank)
+        const grove = n(col / 4 + 61, row / 4) + 0.43 * n(col / 1.8, row / 1.8 + 17)
+        if (wet < 0.2 || alpine() > wet + 0.42 * grove - 0.5) continue
+        const localHeat = heat(pos.x, pos.y) - 0.22
+        const count = 1 + Math.floor(alpine() * 3)
+        for (let sapling = 0; sapling < count; sapling++) {
+          const rootX = Math.round(x + alpine() * 12 - 6)
+          const rootY = Math.round(y - 6 + ((sapling + alpine()) * 12) / count)
+          const surface = mask[Math.floor(rootY * scale) * w + Math.floor(rootX * scale)]
+          if (surface < Surface.Foothill) continue
+          plant({
+            x: rootX,
+            y: rootY,
+            species: treeSpecies(localHeat, wet, Infinity, alpine()),
+            variant: alpine() * 0.42,
+          })
+        }
+      } else {
         if (bank < 8.4 || starts.some((s) => distance(pos, s) <= 10.4)) continue
         const wet = moisture(pos.x, pos.y, bank)
         const density =
@@ -411,14 +334,12 @@ export function paintGround(
         if (count && forest !== 'skip') {
           const localHeat = temperature + 0.12 * n(col / 8 + 47, row / 8)
           for (let j = 0; j < count; j++) {
-            const t: Tree = {
+            plant({
               x: Math.round(x + grow() * 14 - 7),
               y: Math.round(y - 6 + ((j + grow()) * 12) / count),
               species: treeSpecies(localHeat, wet, bank, grow()),
               variant: grow(),
-            }
-            if (tree) tree(c, t)
-            else trees.push(t)
+            })
           }
         }
         if (compact) continue

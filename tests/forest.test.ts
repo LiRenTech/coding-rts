@@ -46,7 +46,9 @@ function grove() {
   forest.reset([...inside, ...outside])
   game.map.tiles[idx(site.x, site.y)] = Tile.Land
   game.state.players[0].gold = 1000
-  const order = { type: 'build', kind: 'turret', ...site } as const
+  const worker = game.state.entities.find((u) => u.p === 0 && u.kind === 'builder')!
+  Object.assign(worker, { x: site.x, y: site.y - 3 })
+  const order = { type: 'build', id: worker.id, kind: 'turret', ...site } as const
   return { game, site, forest, inside, outside, order }
 }
 
@@ -63,12 +65,25 @@ test('only an accepted order clears the footprint, including crowns crossing chu
   game.order(0, order)
   const id = state.entities.at(-1)!.id
   forest.sync(state)
-  assert.deepEqual(state.clearedSites, [i])
+  assert.deepEqual(state.clearedSites, [{ site: i, kind: 'turret' }])
   assert.deepEqual(new Set(forest.clearing(id)?.trees), new Set(inside))
   assert.equal(forest.reveal(id, 0), 0)
   assert.equal(forest.reveal(id, 3), 1)
   forest.sync(state, true)
   assert.equal(forest.reveal(id, 0), 1)
+})
+
+test('rebuilding a small site as an HQ also clears the outer cells of its footprint', () => {
+  const { game, forest, order, outside } = grove()
+  game.order(0, order)
+  forest.sync(game.state)
+  game.state.entities.at(-1)!.hp = 0
+  game.step()
+  game.order(0, { ...order, kind: 'hq' })
+  forest.sync(game.state)
+  const hq = game.state.entities.at(-1)!
+  assert.equal(hq.kind, 'hq')
+  assert.ok(forest.clearing(hq.id)?.trees.includes(outside[0]))
 })
 
 test('a tall pine and a broad oak overhang the site while nearby saplings stay standing', () => {
@@ -131,14 +146,85 @@ test('adjacent builds share no falling trees and distant dust skips the canvas',
   assert.equal(forest.clearing(next), undefined)
 })
 
-test('open land keeps the regular construction effect', () => {
+test('open land gets a placement event without tree clearing', () => {
   const { game, forest, site, order } = grove()
   const x = site.x + 12
+  game.state.entities.find((u) => u.id === order.id)!.x = x
   game.map.tiles[idx(x, site.y)] = Tile.Land
   game.order(0, { ...order, x })
   const id = game.state.entities.at(-1)!.id
   forest.sync(game.state)
-  assert.equal(game.state.fx[0].type, 'construction')
+  assert.equal(game.state.fx[0].type, 'buildStart')
   assert.equal(forest.clearing(id), undefined)
   assert.equal(forest.reveal(id, 0), 1)
+})
+
+test('a tank clears trunks along its entire path across chunks, but not overhanging crowns', () => {
+  const { game, forest, site, inside, order } = grove()
+  const tank = game.state.entities.find((unit) => unit.kind === 'tank')!
+  const center = inside[1]
+  const across = { ...center, x: center.x - 14, y: center.y - 14 }
+  const beside = { ...center, x: center.x - 14, y: center.y + 2 }
+  const canopy = { ...center, y: center.y + 18 }
+  forest.reset([across, center, beside, canopy])
+  tank.x = site.x - 2
+  tank.y = site.y - 2
+  forest.sync(game.state)
+  tank.x = site.x + 2
+  tank.y = site.y + 2
+  game.state.tick += 30
+  forest.sync(game.state)
+  assert.deepEqual(game.state.clearedSites, [])
+  assert.equal(forest.clearing(tank.id), undefined)
+  game.order(0, order)
+  forest.sync(game.state, true)
+  const building = game.state.entities.at(-1)!
+  assert.deepEqual(new Set(forest.clearing(building.id)?.trees), new Set([beside, canopy]))
+})
+
+test('only moving land units clear trees, with a wider path for heavy tanks', () => {
+  for (const kind of ['tank', 'heavy', 'heli', 'ship'] as const) {
+    const { game, forest, site, inside, order } = grove()
+    const unit = game.state.entities.find((entity) => entity.p === 1 && entity.kind === 'tank')!
+    const center = inside[1]
+    const edge = { ...center, y: center.y + 10 }
+    const outside = { ...center, y: center.y + 14 }
+    forest.reset([center, edge, outside])
+    unit.kind = kind
+    unit.x = site.x - 1
+    unit.y = site.y
+    forest.sync(game.state)
+    unit.x = site.x + 1
+    game.state.tick += 12
+    forest.sync(game.state)
+    game.order(0, order)
+    forest.sync(game.state)
+    const remaining = forest.clearing(game.state.entities.at(-1)!.id)?.trees
+    const expected =
+      kind === 'tank' ? [edge, outside] : kind === 'heavy' ? [outside] : [center, edge, outside]
+    assert.deepEqual(remaining, expected, kind)
+  }
+})
+
+test('a fresh match restores trees even when the previous match had no construction', () => {
+  const { game, forest, site, inside, order } = grove()
+  const tank = game.state.entities.find((unit) => unit.kind === 'tank')!
+  const center = inside[1]
+  forest.reset([center])
+  tank.x = site.x - 1
+  tank.y = site.y
+  const fresh = structuredClone(game.state)
+  forest.sync(fresh)
+  game.map.tiles.fill(Tile.Land)
+  game.order(0, { type: 'move', ids: [tank.id], x: site.x + 2, y: site.y })
+  for (let step = 1; step <= 20; step++) {
+    game.step()
+    if (step % 4 === 0) forest.sync(game.snapshot())
+  }
+  assert.ok(tank.x > site.x + 1)
+  forest.sync(fresh)
+  Object.assign(game.state, fresh)
+  game.order(0, order)
+  forest.sync(game.state, true)
+  assert.deepEqual(forest.clearing(game.state.entities.at(-1)!.id)?.trees, [center])
 })

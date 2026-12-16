@@ -57,7 +57,7 @@ test('idle tanks track a target without rotating their hull, then turn progressi
     slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'medium', code: '' })),
   })
   const tank = game.state.entities[3],
-    other = game.state.entities[9]
+    other = game.state.entities.find((e) => e.p === 1 && e.kind === 'tank')!
   other.x = tank.x
   other.y = tank.y + 3
   const initial = tank.angle

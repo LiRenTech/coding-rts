@@ -22,6 +22,7 @@ type Profile = {
 }
 
 export const profiles: Record<Attacker, Profile> = {
+  hq: { style: 'tracer', speed: 160, splash: 0, muzzle: 2.38 },
   turret: { style: 'tracer', speed: 26, splash: 0, muzzle: 1.65, burst: 3, ports: [-0.25, 0, 0.25] },
   cannon: { style: 'arc', speed: 12, splash: 2.4, muzzle: 2.55 },
   aa: {
@@ -86,7 +87,8 @@ export function launch(
   }
 }
 
-const radius = (e: Entity) => (e.kind === 'hq' ? 1.8 : building(e.kind) ? 1.18 : 0.58)
+const radius = (e: Entity) =>
+  e.kind === 'hq' ? 1.8 : building(e.kind) ? 1.18 : e.kind === 'builder' ? 0.27 : 0.58
 
 // Earliest intersection along a complete tick segment. Testing only the two
 // endpoints would let fast projectiles skip a unit between adjacent frames.

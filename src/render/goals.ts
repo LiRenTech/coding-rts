@@ -23,11 +23,13 @@ export function drawGoals(
   c.lineCap = 'round'
   c.lineJoin = 'round'
   c.globalAlpha = selected.size > 12 ? 0.86 : 0.97
-  for (const id of selected) {
-    const goal = goals[id],
-      piece = pieces.get(id)
-    if (!goal || !piece) continue
-    const target = goal.type === 'attack' ? pieces.get(goal.target) : undefined
+  for (const [key, goal] of Object.entries(goals)) {
+    if (!goal) continue
+    const id = Number(key)
+    if (!selected.has(id) && !(goal.type === 'build' && selected.has(goal.target))) continue
+    const piece = pieces.get(id)
+    if (!piece) continue
+    const target = goal.type === 'move' ? undefined : pieces.get(goal.target)
     const end = goal.type === 'move' ? cell(goal.dest) : target && positionAt(target, blend)
     if (!end) continue
     const a = view.screen(positionAt(piece, blend)),
@@ -36,11 +38,14 @@ export function drawGoals(
       dy = b.y - a.y,
       length = Math.hypot(dx, dy)
     if (length < 2) continue
-    const color = target ? '#ff7966' : '#cdff72'
+    const color = goal.type === 'build' ? '#ffd15a' : target ? '#ff7966' : '#cdff72'
     const radius = target
       ? Math.max(7, view.size * (building(target.to.kind) ? 1.8 : 0.97))
       : clamp(view.size * 0.25, 4, 7)
-    const start = Math.min(length * 0.25, Math.max(4, view.size * 0.88))
+    const start = Math.min(
+      length * 0.25,
+      Math.max(4, view.size * (piece.to.kind === 'builder' ? 0.5 : 0.88)),
+    )
     const tip = length - radius - 2
     c.save()
     c.translate(a.x, a.y)

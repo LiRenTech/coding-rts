@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Engine } from '../src/game/engine'
-import { idx, Tile, visibleTowerRange } from '../src/game/model'
+import { HQ_PROTECTION_RADIUS, idx, Tile, visibleTowerRange } from '../src/game/model'
 
 function match(watch: boolean) {
   return new Engine({
@@ -16,6 +16,7 @@ test('only selected defenses have a range, restricted to the owner in manual pla
     const e = match(watch)
     for (const base of e.state.entities.filter((u) => u.kind === 'hq')) {
       for (const [kind, radius] of [
+        ['hq', HQ_PROTECTION_RADIUS],
         ['turret', 7.5],
         ['cannon', 13.5],
         ['aa', 12],
@@ -25,7 +26,7 @@ test('only selected defenses have a range, restricted to the owner in manual pla
           watch || base.p === 0 ? radius : undefined,
         )
       }
-      assert.equal(visibleTowerRange(e.config, base), undefined)
+      assert.equal(visibleTowerRange(e.config, { ...base, kind: 'mine' }), undefined)
       assert.equal(visibleTowerRange(e.config, { ...base, kind: 'tank' }), undefined)
     }
   }

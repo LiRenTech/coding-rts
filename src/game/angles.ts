@@ -2,6 +2,7 @@ import type { Kind } from './catalog'
 import { clamp } from './model'
 
 export const rotatingTop = (kind: Kind) =>
+  kind === 'hq' ||
   kind === 'tank' ||
   kind === 'heavy' ||
   kind === 'ship' ||

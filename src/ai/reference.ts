@@ -1,6 +1,7 @@
-import { defs, production, structures, type Kind } from '../game/catalog'
+import { building, defs, production, type Kind } from '../game/catalog'
 import {
   CAP,
+  BUILD_RANGE,
   H,
   HQ_PROTECTION_RADIUS,
   QUEUE_LIMIT,
@@ -12,6 +13,9 @@ import { scriptLimits as limits } from './limits'
 
 type Field = [key: string, type: string, meaning: string]
 
+export const victoryRules =
+  '玩家失去所有大本营、陆海空工厂和可移动单位后才会被淘汰。在建的大本营和工厂也算，建造者和建造船也算。只剩金矿或防御塔时会被淘汰。最后存活的阵营获胜，所有阵营同时出局则为平局。'
+
 export const stateFields: Field[] = [
   ['time', 'number', '已过的游戏秒数。开局为 0，下一次调用为 1，依此类推。'],
   ['me', 'number', '自己的玩家编号，从 0 开始。P1 对应 0，P2 对应 1。'],
@@ -19,9 +23,14 @@ export const stateFields: Field[] = [
   ['units', 'Entity[]', '自己的全部建筑和部队，不含盟友。'],
   ['enemies', 'Entity[]', '全图所有敌方玩家的建筑和部队，不含盟友。'],
   ['width, height', 'number', `地图宽、高，分别为 ${W}、${H} 格。`],
-  ['hqProtectionRadius', 'number', `敌方大本营的禁建半径，当前为 ${HQ_PROTECTION_RADIUS} 格。`],
+  [
+    'hqProtectionRadius',
+    'number',
+    `敌方大本营的禁建半径，等于 state.defs.hq.range（${HQ_PROTECTION_RADIUS} 格）。`,
+  ],
   ['defs', 'object', '按类型查属性。例如 state.defs.tank.cost 是一辆小坦克的价格。'],
-  ['canBuild(kind, x, y)', 'function', '返回布尔值，表示现在能否在该格建造指定建筑。'],
+  ['buildRange', 'number', `建造者和建造船的建造半径，均为 ${BUILD_RANGE} 格。`],
+  ['canBuild(id, kind, x, y)', 'function', '指定单位能否前往该格施工或加入同类型的己方工地。'],
 ]
 
 export const entityFields: Field[] = [
@@ -29,11 +38,21 @@ export const entityFields: Field[] = [
   ['p', 'number', '所属玩家的编号，与 state.me 使用同一套编号。'],
   ['kind', 'string', '类型名，例如 "hq"、"factory" 或 "tank"。'],
   ['building', 'boolean', '建筑为 true，可移动部队为 false。'],
+  [
+    'buildRemaining',
+    'number',
+    `剩余工作量。每个在施工范围内执行任务的建造单位每秒完成 ${TICKS_PER_SECOND} 步。已完工建筑和部队为 0。`,
+  ],
   ['x, y', 'number', '当前位置，单位为格，可以有小数。'],
-  ['hp', 'number', '剩余生命值。实体 u 的最大生命值为 state.defs[u.kind].hp。'],
+  ['hp', 'number', '剩余生命值。工地只有 1 点生命，完工时恢复到 state.defs[u.kind].hp。'],
   ['angle, aim', 'number', '机体朝向和瞄准方向，单位为弧度。'],
   ['queue', 'string[]', '生产队列，首项正在生产。空数组表示没有排产任务。'],
   ['work', 'number', `队首已生产的模拟步数。除以 ${TICKS_PER_SECOND} 得到秒数。`],
+  [
+    'buildTarget',
+    'number | null',
+    '仅己方提供。赶路或施工时为目标工地的 id，空闲或没有建造任务时为 null。',
+  ],
   ['hasDestination', 'boolean', '仅己方提供。表示是否还有移动目的地，不能用它判断是否正在交战。'],
 ]
 
@@ -47,13 +66,13 @@ export const defFields: Field[] = [
     `基础伤害、冷却步数（每秒 ${TICKS_PER_SECOND} 步）。damage 为 0 时不会开火。`,
   ],
   ['target', 'string', 'all 全部、surface 非空中目标（含建筑）、air 空中、sea 海上、none 无。'],
-  ['seconds, income', 'number', '生产所需秒数、每秒自动获得的金币。'],
+  ['seconds, income', 'number', '单人施工或生产部队所需的游戏秒数、完工后每秒获得的金币。'],
 ]
 
 export const commands: { title: string; help: string; examples: Order[] }[] = [
   {
     title: '生产部队',
-    help: 'id 指定一座己方工厂，或用 ids 让每座匹配的工厂各生产一个。资源不足时优先安排队列较短的工厂。',
+    help: 'id 指定一座已完工的己方大本营或工厂，或用 ids 批量排产。只接受匹配的兵种，资源不足时优先安排队列较短的建筑。',
     examples: [
       { type: 'train', id: 2, kind: 'tank' },
       { type: 'train', ids: [2, 8], kind: 'heavy' },
@@ -61,8 +80,16 @@ export const commands: { title: string; help: string; examples: Order[] }[] = [
   },
   {
     title: '建造建筑',
-    help: '直接给出建筑类型和坐标。先调用 state.canBuild(kind, x, y) 检查位置。',
-    examples: [{ type: 'build', kind: 'mine', x: 14, y: 18 }],
+    help: '用 id 指定一名己方建造者或建造船，或用 ids 指定多个。先用 state.canBuild(id, kind, x, y) 检查。可达的单位会自动前往，无法到达的保留原任务。重复指定同一格同类型的己方工地可免费加入。',
+    examples: [
+      { type: 'build', id: 7, kind: 'mine', x: 14, y: 18 },
+      { type: 'build', ids: [7, 9], kind: 'mine', x: 14, y: 18 },
+    ],
+  },
+  {
+    title: '协助施工',
+    help: 'target 是己方未完工建筑的 id。指定的建造单位自动前往该工地继续或协助施工，不再扣费。',
+    examples: [{ type: 'assist', ids: [9], target: 12 }],
   },
   {
     title: '移动',
@@ -77,26 +104,32 @@ export const commands: { title: string; help: string; examples: Order[] }[] = [
   {
     title: '指定目标',
     help: 'target 是敌方实体的数字 id。部队会接近目标，进入射程后优先攻击它。请先确认兵种能攻击该目标。',
-    examples: [{ type: 'attack', ids: [4, 5], target: 7 }],
+    examples: [{ type: 'attack', ids: [4, 5], target: 8 }],
   },
   {
     title: '停止',
-    help: '取消移动和指定目标。部队留在原地，仍会自动攻击射程内的敌人。',
+    help: '取消移动、施工和指定目标。部队留在原地，仍会自动攻击射程内的敌人。',
     examples: [{ type: 'stop', ids: [4, 5] }],
   },
 ]
 
-export const buildingKinds: Kind[] = ['hq', ...structures]
+export const buildingKinds = (Object.keys(defs) as Kind[]).filter(building)
 export const factories = Object.keys(production) as Kind[]
 
 export const buildRules = [
   '地图左上角为原点，x 向右、y 向下。坐标满足 0 ≤ x < width、0 ≤ y < height。建造时取所在格的中心。',
-  '海军工厂 port 只能建在水面，其他建筑只能建在平地。桥和高山不能建造。建筑数量不限，不能建造大本营 hq。',
-  `新建筑中心到每座敌方大本营的距离必须大于 ${HQ_PROTECTION_RADIUS} 格。与已有大本营至少相距 3.2 格，与其他建筑至少相距 2.6 格。`,
-  'canBuild 会检查类型、边界、地形、间距、禁建区和金币。它不会预扣金币，也看不到本次准备返回的指令。请自行扣减预算并避免重复选址。',
+  `开局有 1 名建造者 builder。大本营和陆军工厂可生产 builder，海军工厂可生产建造船 builderShip。两者都不能攻击，都能建造全部建筑，包括大本营。允许在施工范围外放置工地，建造单位自动赶到距建筑中心 ${BUILD_RANGE} 格内才开始施工。所有指定单位都无法到达施工范围时，指令无效且不扣费。`,
+  '每个建造单位同时只能负责一处工地。多人协作时速度相加，两人同时施工用时减半。移动、停止、改派或被摧毁会中断该单位的施工，没人施工时保留进度。用 buildTarget 判断任务，避免中途改派。',
+  '海军工厂 port 只能建在水面，其他建筑只能建在平地。桥和高山不能建造。建筑数量不限。',
+  '开局建筑已完工。新工地立即扣费并占地。建造中只有 1 点生命，受到伤害即被摧毁，不退金币。工地不产金、不攻击，也不能接收生产指令。',
+  '统计已有建筑时要计入工地，避免重复建造。计算收入、可用工厂和防御能力时只统计 buildRemaining === 0 的建筑。',
+  `大本营每秒产 ${defs.hq.income} 金币。单人施工时，金矿建造耗时 ${defs.mine.seconds} 秒，从完工后的下一次整秒结算起，每座每秒产 ${defs.mine.income} 金币。`,
+  `新建筑中心到每座已完工的敌方大本营的距离必须大于 ${HQ_PROTECTION_RADIUS} 格。两座建筑中心至少相距 2.6 格，其中有大本营时至少相距 3.2 格。`,
+  `大本营顶部会自动狙击敌方陆军、海军、空军和建筑，单发伤害 ${defs.hq.damage}，冷却 ${defs.hq.cooldown / TICKS_PER_SECOND} 秒，无溅射。目标中心进入禁建区或落在圆周上即可被锁定，不能手动指定目标。`,
+  'canBuild 对已有同类己方工地只检查建造单位和可达性。新工地还会检查建筑类型、边界、地形、间距、禁建区和金币。它不会预扣金币，也看不到本次准备返回的指令。请自行扣减预算并避免重复选址。',
 ]
 
-export const productionRules = `每座工厂最多排队 ${QUEUE_LIMIT} 个。每位玩家的部队上限为 ${CAP}，包括所有已出厂部队和排队中的单位，建筑本身不占人口。`
+export const productionRules = `每座大本营或工厂最多排队 ${QUEUE_LIMIT} 个。每位玩家的部队上限为 ${CAP}，包括所有已出厂部队和排队中的单位，建筑本身不占人口。`
 export const runtimeRules = [
   `脚本最多 ${limits.sourceLength} 个字符。初始化和每次调用各有 ${limits.milliseconds} 毫秒的执行预算，运行时内存上限为 ${limits.memoryMiB} MiB，栈上限为 ${limits.stackKiB} KiB。`,
   `每次只处理前 ${limits.orders} 条指令。整个返回数组转成 JSON 后不得超过 ${limits.outputLength} 个字符。`,

@@ -1,6 +1,17 @@
 import type { Layer } from './catalog'
 import { W, H, idx, cell, clamp, distance, canEnter, type Terrain, type Point } from './model'
 
+// Placement previews and simulation orders reuse fields on the same immutable terrain.
+const byMap = new WeakMap<Terrain, Paths>()
+export function pathsFor(map: Terrain) {
+  let paths = byMap.get(map)
+  if (!paths) {
+    paths = new Paths(map)
+    byMap.set(map, paths)
+  }
+  return paths
+}
+
 export function neighbors(i: number) {
   const a: number[] = []
   if (i >= W) a.push(i - W)
@@ -54,6 +65,22 @@ export class Paths {
           dist = d
         }
       }
+    return best
+  }
+  // The shortest trip ends at any reachable cell in range, even across a shoreline.
+  withinRange(layer: Layer, from: Point, site: Point, radius: number) {
+    if (distance(from, site) <= radius) return undefined
+    const reach = this.field(layer, idx(from.x, from.y))
+    let best: number | null = null
+    const cx = Math.floor(site.x),
+      cy = Math.floor(site.y)
+    for (let y = Math.max(0, cy - radius); y <= Math.min(H - 1, cy + radius); y++) {
+      for (let x = Math.max(0, cx - radius); x <= Math.min(W - 1, cx + radius); x++) {
+        const i = idx(x, y)
+        if ((x - cx) ** 2 + (y - cy) ** 2 > radius ** 2 || reach[i] < 0) continue
+        if (best === null || reach[i] < reach[best]) best = i
+      }
+    }
     return best
   }
   next(layer: Layer, pos: Point, dest: number) {

@@ -1,8 +1,9 @@
 import 'pixi.js/prepare'
 import { Application, Container, RendererType, Sprite, Texture } from 'pixi.js'
 import { rotatingTop, interpolateAngle } from '../game/angles'
+import { planBuild } from '../game/construction'
 import { Viewport } from './camera'
-import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
+import { buildingBox, drawBuildingBox, drawBuildGrid, drawConstruction } from './buildGrid'
 import { CanvasWaves, Waves, waveStrength } from './waves'
 import { Forest } from './forest'
 import { CombatView } from './combat'
@@ -21,10 +22,11 @@ import {
   idx,
   cell,
   inside,
-  placement,
+  BUILD_RANGE,
   isEnemyHQ,
   HQ_PROTECTION_RADIUS,
   visibleTowerRange,
+  buildProgress,
   clamp,
   teams,
   type Terrain,
@@ -39,6 +41,7 @@ export type Frame = {
   config: Config
   live: boolean
   selected: number[]
+  builders: Entity[]
   build?: Kind
   speed: number
 }
@@ -404,7 +407,7 @@ export class World {
     this.pieces.alpha = this.shadows.alpha = detail
     this.symbols.visible = detail < 1
     this.symbols.alpha = 1 - detail
-    const { state, live, config, selected, build } = this.frame,
+    const { state, live, config, selected, build, builders } = this.frame,
       c = this.hud
     c.clearRect(0, 0, this.width, this.height)
     const ring = (pt: Point, r: number, color: string, ratio = 1, fill?: string) => {
@@ -437,6 +440,10 @@ export class World {
           if (isEnemyHQ(config, 0, e)) ring(e, HQ_PROTECTION_RADIUS, '#ff5958', 1, '#ff183f50')
         }
       }
+      if (!config.watch) {
+        for (const unit of builders)
+          ring(unit, BUILD_RANGE, '#a5ed83', 1, build ? '#a5ed831c' : undefined)
+      }
       this.drawTowerRanges(selectedSet)
       drawGoals(c, this.view, state.goals, selectedSet, this.tokens, blend)
     }
@@ -458,6 +465,9 @@ export class World {
       if (barrel) barrel.visible = unit.visible
       if (!visible) continue
       const selectedUnit = selectedSet.has(e.id)
+      const progress = e.buildRemaining
+        ? buildProgress(from) * (1 - blend) + buildProgress(e) * blend
+        : 1
       const box = selectedUnit && building(e.kind) ? buildingBox(this.view, pos, e.kind) : undefined
       if (box) drawBuildingBox(c, box)
       if (icon.visible) {
@@ -466,20 +476,25 @@ export class World {
             ? clamp(s * 5.4, 16, 34)
             : building(e.kind)
               ? clamp(s * 2.8, 6, 20)
-              : clamp(s * 2, 5, 14)
+              : e.kind === 'builder'
+                ? clamp(s * 1.3, 5, 10)
+                : clamp(s * 2, 5, 14)
         icon.scale.set(pixels / 32 / this.view.zoom)
+        icon.alpha = 0.55 + 0.45 * progress
         icon.position.set(pos.x * S, pos.y * S)
         if (far && selectedUnit && !box) ring(pos, (pixels * 0.62 + 2) / s, '#f3ffb6')
       }
       if (unit.visible) {
         if (building(e.kind)) {
-          const alpha = this.forest.reveal(e.id, time)
+          const alpha = this.forest.reveal(e.id, time) * (0.38 + 0.62 * progress)
           unit.alpha = alpha
           shadow.alpha = 0.27 * alpha
           if (top && barrel) top.alpha = barrel.alpha = alpha
         }
         unit.position.set(pos.x * S, pos.y * S)
-        if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
+        if (e.kind === 'builder') {
+          unit.scale.x = shadow.scale.x = (Math.cos(e.angle) < 0 ? -1 : 1) * spriteScale(e.kind)
+        } else if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
         if (top && barrel) {
           const aim = interpolateAngle(from.aim, e.aim, blend)
           const kick = (this.combat.kicks.get(e.id) ?? 0) * spriteScale(e.kind)
@@ -491,10 +506,11 @@ export class World {
             if (this.frame.speed) this.redraw = true
           } else top.rotation = barrel.rotation
         }
-        const off = defs[e.kind].layer === 'air' ? 8 : 3
+        const off = defs[e.kind].layer === 'air' ? 8 : e.kind === 'builder' ? 1.5 : 3
         shadow.position.set(unit.x + off * 0.64, unit.y + off)
         shadow.rotation = unit.rotation
-        if (!far && selectedUnit && !box) ring(pos, 0.99, '#efffaf', 0.82, '#cefb6133')
+        if (!far && selectedUnit && !box)
+          ring(pos, e.kind === 'builder' ? 0.53 : 0.99, '#efffaf', 0.82, '#cefb6133')
       }
       if (e.kind === 'hq' && (live || s < 4.5)) {
         const by = box
@@ -540,12 +556,16 @@ export class World {
         c.fillStyle = '#fff'
         c.fillText(text, x, by + 1)
       }
+      if (e.buildRemaining) {
+        drawConstruction(c, box ?? buildingBox(this.view, pos, e.kind), progress)
+        continue
+      }
       const hp = e.hp + (this.combat.pendingDamage.get(e.id) ?? 0)
       if (live && (!far || selectedUnit) && (hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
-        const w = clamp(s * (building(e.kind) ? 2.7 : 1.45), 18, 90)
+        const w = clamp(s * (building(e.kind) ? 2.7 : e.kind === 'builder' ? 0.8 : 1.45), 18, 90)
         const y1 = box
           ? box.y - (e.queue.length ? 11 : 8)
-          : y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
+          : y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : e.kind === 'builder' ? 0.7 : 1)
         c.fillStyle = '#0e1922'
         c.fillRect(x - w / 2 - 1, y1 - 1, w + 2, 5)
         c.fillStyle = hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
@@ -561,11 +581,10 @@ export class World {
     this.combat.draw(c, this.view, state, time, config.slots)
     for (const fx of state.fx) {
       if (fx.type !== 'construction' && fx.type !== 'ready') continue
-      if (fx.type === 'construction' && this.size >= 8 && this.forest.clearing(fx.source)) continue
       const age = state.tick - fx.tick + blend
       c.globalAlpha = clamp(1 - age / 6, 0, 1)
       if (fx.type === 'construction') {
-        const box = buildingBox(this.view, fx)
+        const box = buildingBox(this.view, fx, this.tokens.get(fx.source)?.to.kind)
         c.fillStyle = colors[config.slots[fx.p].color] + '44'
         c.fillRect(box.x, box.y, box.width, box.height)
       } else ring(fx, 0.45 + age * 0.12, colors[config.slots[fx.p].color])
@@ -582,7 +601,13 @@ export class World {
       if (inside(p.x, p.y)) {
         const snap = cell(idx(p.x, p.y)),
           pt = this.screen(snap)
-        placementError = placement(this.frame, 0, build, snap)
+        const plan = planBuild(this.frame, 0, {
+          type: 'build',
+          ids: builders.map((u) => u.id),
+          kind: build,
+          ...snap,
+        })
+        placementError = typeof plan === 'string' ? plan : ''
         this.drawAttackRange(snap, defs[build].range, 0)
         const sprite = this.texture(build, 0).source.resource
         const size = sprite.width * this.view.zoom * spriteScale(build)

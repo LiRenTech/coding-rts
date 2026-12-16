@@ -6,36 +6,122 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
-// 从基地附近向外搜索。生产建筑优先放在后方，防御建筑优先朝向敌人。
-function findSite(state, kind, home, enemy) {
-  const { width, height, defs, canBuild } = state
+const isFactory = u => ['factory', 'airfield', 'port'].includes(u.kind)
+const isBuilder = u => u.kind === 'builder' || u.kind === 'builderShip'
+const baseOf = units => units.find(u => u.kind === 'hq') || units.find(isFactory) ||
+  units.find(isBuilder) || units.find(u => !u.building)
+
+// 大本营失守后，先拆工厂，再追击剩余单位。金矿和防御塔不影响淘汰判定。
+function remainingTarget(enemies, home, army, defs) {
+  const nearest = (a, b) => distance(a, home) - distance(b, home)
+  const factory = enemies.filter(isFactory).sort(nearest)[0]
+  if (factory) return factory
+  const units = enemies.filter(u => !u.building).sort(nearest)
+  return units.find(e => army.some(u => canHit(defs, u, e))) || units[0]
+}
+
+// 优先找能立即开工的位置。附近建满后，直接选远处可达的工地。
+function findSite(state, kind, home, enemy, builder) {
+  const { defs, canBuild, buildRange } = state
   const heading = Math.atan2(enemy.y - home.y, enemy.x - home.x)
-  const angle = heading + (defs[kind].damage ? 0 : Math.PI)
-  for (let r = 4; r <= Math.hypot(width, height); r++) {
-    for (let i = 0; i < 16; i++) {
-      const offset = (i % 2 ? 1 : -1) * Math.ceil(i / 2)
-      const a = angle + offset * Math.PI / 8
-      const x = Math.floor(home.x + Math.cos(a) * r) + 0.5
-      const y = Math.floor(home.y + Math.sin(a) * r) + 0.5
-      if (canBuild(kind, x, y)) return { type: 'build', kind, x, y }
+  const exposed = !enemy.building && distance(home, enemy) <= defs[enemy.kind].range + 6
+  const angle = heading + (defs[kind].damage && !exposed ? 0 : Math.PI)
+  for (const [center, end] of [[home, buildRange], [builder, buildRange * 2]]) {
+    for (let r = 4; r <= end; r++) {
+      for (let i = 0; i < 16; i++) {
+        const offset = (i % 2 ? 1 : -1) * Math.ceil(i / 2)
+        const a = angle + offset * Math.PI / 8
+        const x = Math.floor(center.x + Math.cos(a) * r) + 0.5
+        const y = Math.floor(center.y + Math.sin(a) * r) + 0.5
+        if (end === buildRange && distance(builder, { x, y }) > buildRange) continue
+        if (canBuild(builder.id, kind, x, y)) return { x, y }
+      }
     }
   }
 }
 
-// 集结进攻，附近能应战的部队优先回防。歼击机沿途护航。
-function commandArmy(orders, defs, army, home, target, threats, radius, launch) {
+// 优先恢复施工能力。每个建造单位只负责一处工地，赶路期间也保留任务。
+function construction(state, orders, project, home, enemy, underAttack) {
+  const { units, defs, gold, buildRange, time, width, height } = state
+  const builders = units.filter(isBuilder)
+  const hasIncome = units.some(u => !u.buildRemaining && defs[u.kind].income)
+  const pending = units.filter(u => u.buildRemaining)
+  const queued = units.some(u => u.queue.some(k => k === 'builder' || k === 'builderShip'))
+  // 没有收入时给第一座金矿留钱。连金矿都买不起时，尽量用余款生产战斗单位。
+  if (!hasIncome && gold >= defs.mine.cost) project = 'mine'
+  if (home.kind !== 'hq' && !underAttack && gold >= defs.hq.cost) project = 'hq'
+  if (!builders.length) {
+    if (queued) return hasIncome ? gold : 0
+    const source = ['hq', 'factory', 'port'].map(k =>
+      units.find(u => u.kind === k && !u.buildRemaining && !u.queue.length)).find(Boolean)
+    if (!source) return gold
+    const kind = source.kind === 'port' ? 'builderShip' : 'builder'
+    if (!hasIncome && !pending.length && gold < defs[kind].cost + defs.mine.cost) return gold
+    if (gold < defs[kind].cost) return 0
+    orders.push({ type: 'train', id: source.id, kind })
+    return hasIncome ? gold - defs[kind].cost : 0
+  }
+  const idle = builders.filter(u => u.buildTarget == null)
+  const free = []
+  for (const worker of idle) {
+    const site = pending.find(s => state.canBuild(worker.id, s.kind, s.x, s.y))
+    if (site) orders.push({ type: 'assist', ids: [worker.id], target: site.id })
+    else free.push(worker)
+  }
+  if (!free.length) {
+    // 经济稳定后增派一名建造者，让两人共同施工。
+    if (!queued && builders.length === 1 && time >= 35 && !underAttack &&
+        home.kind === 'hq' && !home.buildRemaining && !home.queue.length && gold >= defs.builder.cost) {
+      orders.push({ type: 'train', id: home.id, kind: 'builder' })
+      return 0
+    }
+    return project && !underAttack ? Math.max(0, gold - defs[project].cost) : gold
+  }
+  if (!project) return gold
+  if (gold < defs[project].cost) {
+    if (!hasIncome || (underAttack && project !== 'aa')) return gold
+    return 0
+  }
+  for (const builder of free) {
+    const order = findSite(state, project, home, enemy, builder)
+    if (order) {
+      const ids = free.map(u => u.id)
+      orders.push({ type: 'build', ids, kind: project, x: order.x, y: order.y })
+      return gold - defs[project].cost
+    }
+  }
+  const unit = free[0]
+  if (!unit.hasDestination) {
+    const a = Math.atan2(home.y - enemy.y, home.x - enemy.x) + Math.floor(time / 5) * 2.4
+    const x = Math.max(0, Math.min(width - 1, unit.x + buildRange * Math.cos(a)))
+    const y = Math.max(0, Math.min(height - 1, unit.y + buildRange * Math.sin(a)))
+    orders.push({ type: 'move', ids: [unit.id], x, y })
+  }
+  // 等待换位时继续生产，收入中断时才保留重建资金。
+  return hasIncome ? gold : gold - defs[project].cost
+}
+
+function canHit(defs, unit, enemy) {
+  const type = defs[unit.kind].target
+  const layer = defs[enemy.kind].layer
+  return type === 'all' || type === layer || (type === 'surface' && layer !== 'air')
+}
+
+// 进攻大本营时集结，清理剩余目标或己方失去大本营后立即出动。
+function commandArmy(orders, defs, army, home, target, threats, radius, wave, reinforce) {
+  const attackers = army.filter(unit => canHit(defs, unit, target))
+  const ready = attackers.filter(unit => !unit.hasDestination).length
+  const engaged = attackers.some(unit => unit.hasDestination && distance(unit, target) <= defs.hq.range)
+  const cleanup = target.kind !== 'hq'
+  const launch = cleanup || home.kind !== 'hq' || ready >= wave ||
+    (reinforce && (engaged || target.hp <= defs.hq.hp / 4))
   const attacks = new Map()
   const escorts = []
   for (const unit of army) {
-    const type = defs[unit.kind].target
-    const canHit = enemy => {
-      const layer = defs[enemy.kind].layer
-      return type === 'all' || type === layer || (type === 'surface' && layer !== 'air')
-    }
-    const local = distance(home, unit) <= radius + 5 && threats.find(canHit)
-    if (!local && (!launch || unit.hasDestination)) continue
+    const local = distance(home, unit) <= radius + 5 && threats.find(e => canHit(defs, unit, e))
+    if (!local && (!launch || (!cleanup && unit.hasDestination))) continue
     const enemy = local || target
-    if (!canHit(enemy)) {
+    if (!canHit(defs, unit, enemy)) {
       escorts.push(unit.id)
       continue
     }
@@ -55,13 +141,14 @@ const radius = 7
 function onTick(state) {
   let { units, enemies, time, gold, defs } = state
   if (time % interval !== 0) return []
-  const home = units.find(u => u.kind === 'hq')
+  const home = baseOf(units)
   if (!home) return []
+  const army = units.filter(u => !u.building && !isBuilder(u))
   const nearest = (a, b) => distance(a, home) - distance(b, home)
-  const target = enemies.filter(u => u.kind === 'hq').sort(nearest)[0]
+  const target = enemies.filter(u => u.kind === 'hq').sort(nearest)[0] ||
+    remainingTarget(enemies, home, army, defs)
   if (!target) return []
   const threats = enemies.filter(u => !u.building && distance(u, home) <= radius).sort(nearest)
-  const army = units.filter(u => !u.building)
   const count = kind => units.filter(u => u.kind === kind).length
   const orders = []
 
@@ -74,26 +161,18 @@ function onTick(state) {
     else if (time >= 100 && !count('airfield')) project = 'airfield'
     else if (!count('factory')) project = 'factory'
   }
-  if (project && gold >= defs[project].cost) {
-    const order = findSite(state, project, home, threats[0] || target)
-    if (order) {
-      orders.push(order)
-      gold -= defs[project].cost
-    }
-    project = null
-  }
+  gold = construction(state, orders, project, home, threats[0] || target, threats.length > 0)
 
-  if (!project || threats.length) {
-    for (const [factory, kind] of [['airfield', 'heli'], ['factory', 'tank']]) {
-      const site = units.find(u => u.kind === factory && !u.queue.length)
-      if (site && gold >= defs[kind].cost) {
+  if (gold > 0) {
+    for (const [factory, kind] of [['airfield', 'heli'], ['factory', 'tank'], ['port', 'ship']]) {
+      const site = units.find(u => u.kind === factory && !u.buildRemaining && !u.queue.length)
+      if (site && !orders.some(o => o.id === site.id) && gold >= defs[kind].cost) {
         orders.push({ type: 'train', id: site.id, kind })
         gold -= defs[kind].cost
       }
     }
   }
-  const launch = army.length >= wave || time >= 25
-  commandArmy(orders, defs, army, home, target, threats, radius, launch)
+  commandArmy(orders, defs, army, home, target, threats, radius, wave, time >= 25)
   return orders
 }
 ` + shared
@@ -102,9 +181,9 @@ const coordinated =
   `
 function onTick(state) {
   let { units, enemies, time, gold, defs } = state
-  const home = units.find(u => u.kind === 'hq')
+  const home = baseOf(units)
   if (!home) return []
-  const army = units.filter(u => !u.building)
+  const army = units.filter(u => !u.building && !isBuilder(u))
   const count = kind => units.filter(u => u.kind === kind).length
   const orders = []
 
@@ -114,7 +193,8 @@ function onTick(state) {
     let score = distance(home, hq)
     if (plan.assessDefense) {
       const guards = enemies.filter(e =>
-        e.p === hq.p && defs[e.kind].damage && distance(e, hq) < 14)
+        e.p === hq.p && e.id !== hq.id && !e.buildRemaining &&
+        defs[e.kind].damage && distance(e, hq) <= defs.hq.range)
       score += 3 * guards.length + 60 * hq.hp / defs.hq.hp
     }
     if (score < best) {
@@ -122,6 +202,7 @@ function onTick(state) {
       target = hq
     }
   }
+  if (!target) target = remainingTarget(enemies, home, army, defs)
   if (!target) return []
   const threats = enemies
     .filter(e => !e.building && distance(e, home) <= plan.radius)
@@ -130,11 +211,14 @@ function onTick(state) {
   const enemyAir = enemies.filter(e =>
     airborne(e) && (e.p === target.p || threats.includes(e))).length
 
-  // 遇袭先补防御。己方比目标多 4 支部队时，启动下一轮扩张。
   const mines = count('mine')
+  const pendingMines = units.filter(u => u.kind === 'mine' && u.buildRemaining).length
   const fields = count('airfield')
   const baseMines = plan.mineTimes.length + 1
-  const leading = army.length >= enemies.filter(e => !e.building && e.p === target.p).length + 4
+  const payback = defs.mine.seconds + defs.mine.cost / defs.mine.income
+  const expandAt = (plan.mineTimes[plan.mineTimes.length - 1] || 0) + payback
+  const leading = army.length >= enemies.filter(e => !e.building && !isBuilder(e) && e.p === target.p).length + 4
+  const expand = leading || time >= expandAt || mines > baseMines
   const needAA = threats.some(airborne) || (plan.intercept && enemyAir >= 2)
   let project
   if (!count('factory') && !fields) project = 'factory'
@@ -145,18 +229,11 @@ function onTick(state) {
     else if (!fields && time >= plan.airAt) project = 'airfield'
     else if (!count('factory')) project = 'factory'
     else if (fields < plan.fields && mines >= baseMines) project = 'airfield'
-    else if ((leading || mines > baseMines) && mines < baseMines + 9) project = 'mine'
+    else if (expand && mines < baseMines + 9 && pendingMines < 3) project = 'mine'
     else if (mines >= baseMines + 9 && fields < plan.fields + 3) project = 'airfield'
     else if (time >= 60 && !count('turret')) project = 'turret'
   }
-  if (project && gold >= defs[project].cost) {
-    const order = findSite(state, project, home, threats[0] || target)
-    if (order) {
-      orders.push(order)
-      gold -= defs[project].cost
-    }
-    project = null
-  }
+  gold = construction(state, orders, project, home, threats[0] || target, threats.length > 0)
 
   // 在本轮预算里扣除已下单的费用，避免多个工厂重复使用同一笔金币。
   function train(factory, kind) {
@@ -164,9 +241,12 @@ function onTick(state) {
     orders.push({ type: 'train', id: factory.id, kind })
     gold -= defs[kind].cost
   }
-  if (!project || (threats.length && project !== 'aa')) {
+  if (gold > 0) {
     let jets = count('jet') + units.filter(u => u.queue.includes('jet')).length
-    for (const field of units.filter(u => u.kind === 'airfield' && !u.queue.length)) {
+    const idle = units.filter(u => u.building && !u.buildRemaining && !u.queue.length &&
+      !orders.some(o => o.id === u.id))
+    for (const port of idle.filter(u => u.kind === 'port')) train(port, 'ship')
+    for (const field of idle.filter(u => u.kind === 'airfield')) {
       if (plan.intercept && jets < Math.min(5, Math.ceil(enemyAir / 2))) {
         train(field, 'jet')
         jets++
@@ -174,16 +254,15 @@ function onTick(state) {
         train(field, 'heli')
       } else train(field, 'bomber')
     }
-    for (const factory of units.filter(u => u.kind === 'factory' && !u.queue.length)) {
+    for (const factory of idle.filter(u => u.kind === 'factory')) {
       const heavy = plan.preferHeavy || count('heavy') < count('tank')
       train(factory, heavy && gold >= defs.heavy.cost ? 'heavy' : 'tank')
     }
   }
 
-  // 集结到指定数量再出发，每 30 秒派出剩余增援。
-  const ready = army.filter(u => !u.hasDestination)
-  const launch = ready.length >= plan.wave || (time > 0 && time % 30 === 0)
-  commandArmy(orders, defs, army, home, target, threats, plan.radius, launch)
+  // 集结到指定数量再出发，每 30 秒检查前线是否需要增援。
+  const reinforce = time > 0 && time % 30 === 0
+  commandArmy(orders, defs, army, home, target, threats, plan.radius, plan.wave, reinforce)
   return orders
 }
 ` + shared
@@ -195,7 +274,7 @@ export const presets = {
 const plan = {
   mineTimes: [8, 25, 46], // 开始为每座新金矿攒钱的时间（秒）
   airAt: 38, fields: 1,   // 建造空军工厂的时间和初期数量
-  wave: 5, radius: 12,    // 集结数量和回防半径
+  wave: 6, radius: 12,    // 集结数量和回防半径
   assessDefense: false,   // 评估目标防御
   intercept: false,       // 主动防空并生产歼击机
   preferHeavy: false      // 有钱优先生产大坦克

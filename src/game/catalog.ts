@@ -8,34 +8,44 @@ type Definition = {
   range: number
   damage: number
   cooldown: number // simulation ticks
-  seconds: number // production time
+  seconds: number
   income: number // gold per second
   layer: Layer
   target: 'none' | 'all' | 'surface' | 'air' | 'sea'
 }
 
-const structure = {
-  layer: 'building',
-  speed: 0,
-  seconds: 0,
+const unarmed = {
   income: 0,
   range: 0,
   damage: 0,
   cooldown: 0,
   target: 'none',
 } as const
+const structure = { ...unarmed, layer: 'building', speed: 0 } as const
 
 export const defs = {
-  hq: { ...structure, name: '大本营', cost: 0, hp: 1550, target: 'all', income: 9 },
-  mine: { ...structure, name: '金矿', cost: 320, hp: 400, income: 10 },
-  factory: { ...structure, name: '陆军工厂', cost: 300, hp: 650 },
-  airfield: { ...structure, name: '空军工厂', cost: 480, hp: 580 },
-  port: { ...structure, name: '海军工厂', cost: 340, hp: 580 },
+  hq: {
+    ...structure,
+    name: '大本营',
+    cost: 800,
+    hp: 1550,
+    seconds: 15,
+    income: 9,
+    range: 16,
+    damage: 60,
+    cooldown: 30,
+    target: 'all',
+  },
+  mine: { ...structure, name: '金矿', cost: 320, hp: 400, seconds: 12, income: 6 },
+  factory: { ...structure, name: '陆军工厂', cost: 300, hp: 650, seconds: 6 },
+  airfield: { ...structure, name: '空军工厂', cost: 480, hp: 580, seconds: 9 },
+  port: { ...structure, name: '海军工厂', cost: 340, hp: 580, seconds: 8 },
   turret: {
     ...structure,
     name: '机枪炮塔',
     cost: 180,
     hp: 420,
+    seconds: 4,
     range: 7.5,
     damage: 11,
     cooldown: 4,
@@ -46,6 +56,7 @@ export const defs = {
     name: '远程火炮',
     cost: 320,
     hp: 340,
+    seconds: 7,
     range: 13.5,
     damage: 44,
     cooldown: 18,
@@ -56,10 +67,29 @@ export const defs = {
     name: '防空导弹',
     cost: 220,
     hp: 350,
+    seconds: 5,
     range: 12,
     damage: 35,
     cooldown: 10,
     target: 'air',
+  },
+  builder: {
+    ...unarmed,
+    name: '建造者',
+    cost: 100,
+    hp: 100,
+    speed: 2.2,
+    seconds: 4,
+    layer: 'land',
+  },
+  builderShip: {
+    ...unarmed,
+    name: '建造船',
+    cost: 140,
+    hp: 180,
+    speed: 2,
+    seconds: 5,
+    layer: 'sea',
   },
   tank: {
     name: '小坦克',
@@ -169,9 +199,11 @@ export const defs = {
 
 export type Kind = keyof typeof defs
 export const building = (kind: Kind) => defs[kind].layer === 'building'
+export const isBuilder = (kind: Kind) => kind === 'builder' || kind === 'builderShip'
 export const production: Partial<Record<Kind, Kind[]>> = {
-  factory: ['tank', 'heavy'],
+  hq: ['builder'],
+  factory: ['tank', 'heavy', 'builder'],
   airfield: ['heli', 'bomber', 'jet'],
-  port: ['ship', 'cruiser', 'sub'],
+  port: ['ship', 'cruiser', 'sub', 'builderShip'],
 }
-export const structures: Kind[] = ['mine', 'factory', 'airfield', 'port', 'turret', 'cannon', 'aa']
+export const structures: Kind[] = ['mine', 'factory', 'airfield', 'port', 'turret', 'cannon', 'aa', 'hq']

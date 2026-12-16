@@ -6,17 +6,8 @@ import {
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
 import { building, defs, type Kind } from '../game/catalog'
-import {
-  W,
-  H,
-  HQ_PROTECTION_RADIUS,
-  TICKS_PER_SECOND,
-  cell,
-  idx,
-  inside,
-  placement,
-  type Order,
-} from '../game/model'
+import { W, H, BUILD_RANGE, HQ_PROTECTION_RADIUS, TICKS_PER_SECOND, type Order } from '../game/model'
+import { planBuild } from '../game/construction'
 import type { Engine } from '../game/engine'
 import { scriptLimits } from './limits'
 
@@ -71,9 +62,11 @@ export async function sandbox(source: string, wasmLocation?: string) {
   }
 
   let active: { engine: Engine; me: number } | undefined
-  const canBuild = vm.newFunction('canBuild', (kind, x, y) => {
+  const canBuild = vm.newFunction('canBuild', (id, kind, x, y) => {
     if (
       !active ||
+      !id ||
+      vm.typeof(id) !== 'number' ||
       !kind ||
       !x ||
       !y ||
@@ -82,11 +75,14 @@ export async function sandbox(source: string, wasmLocation?: string) {
       vm.typeof(y) !== 'number'
     )
       return vm.false
-    const a = vm.getNumber(x),
-      b = vm.getNumber(y)
-    if (!inside(a, b)) return vm.false
-    const error = placement(active.engine, active.me, vm.getString(kind) as Kind, cell(idx(a, b)))
-    return error ? vm.false : vm.true
+    const plan = planBuild(active.engine, active.me, {
+      type: 'build',
+      id: vm.getNumber(id),
+      kind: vm.getString(kind) as Kind,
+      x: vm.getNumber(x),
+      y: vm.getNumber(y),
+    })
+    return typeof plan === 'string' ? vm.false : vm.true
   })
 
   return {
@@ -101,6 +97,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
         width: W,
         height: H,
         hqProtectionRadius: HQ_PROTECTION_RADIUS,
+        buildRange: BUILD_RANGE,
         time: tick / TICKS_PER_SECOND,
         me,
         gold: players[me].gold,
@@ -111,6 +108,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
             ...u,
             building: building(u.kind),
             hasDestination: engine.hasDestination(u.id),
+            buildTarget: engine.buildTarget(u.id),
           })),
         enemies: entities
           .filter((u) => engine.isEnemy(me, u.p))

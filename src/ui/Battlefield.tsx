@@ -22,7 +22,16 @@ import { gameAudio } from '../audio'
 import { MAX_ZOOM } from '../render/camera'
 import { World, type Frame } from '../render/world'
 import { building, defs } from '../game/catalog'
-import { areEnemies, distance, inside, type Entity, type Point, type Order } from '../game/model'
+import {
+  areEnemies,
+  cell,
+  idx,
+  distance,
+  inside,
+  type Entity,
+  type Point,
+  type Order,
+} from '../game/model'
 
 const DRAG_THRESHOLD = 5
 type Press = {
@@ -56,7 +65,9 @@ export function Battlefield(props: Props) {
   const [editing, setEditing] = useState(false),
     [error, setError] = useState('')
   const { map, live, state, config, selected, select, build, send, cancel } = props
-  const notice = build ? placementError || '点击放置' + defs[build].name + ' · 右键取消' : state.notice
+  const notice = build
+    ? placementError || '点击放置' + defs[build].name + ' · 圈外自动前往 · 右键取消'
+    : state.notice
   const sidebarLabel = props.sidebarOpen ? '折叠侧栏' : '展开侧栏'
   const manual = live && !config.watch && state.players[0].alive
   useImperativeHandle(props.ref, () => ({
@@ -201,6 +212,8 @@ export function Battlefield(props: Props) {
       hit = pick(pos)
     const attack = hit && areEnemies(config, 0, hit.p)
     if (attack) send({ type: 'attack', ids, target: hit.id })
+    else if (hit && hit.p === 0 && hit.buildRemaining && props.builders.length)
+      send({ type: 'assist', ids: props.builders.map((u) => u.id), target: hit.id })
     else send({ type: advance ? 'advance' : 'move', ids, ...pos })
     v.mark = { ...pos, attack: !!attack, time: performance.now() }
     v.refresh()
@@ -236,11 +249,19 @@ export function Battlefield(props: Props) {
       return
     }
     if (build) {
-      if (inside(pos.x, pos.y)) send({ type: 'build', kind: build, ...pos })
+      if (!inside(pos.x, pos.y)) return
+      const site = cell(idx(pos.x, pos.y))
+      const ids = props.builders.map((u) => u.id)
+      send({ type: 'build', ...(ids.length === 1 ? { id: ids[0] } : { ids }), kind: build, ...site })
       return
     }
     const hit = pick(pos)
-    if (a.touch && manual && selected.length && (!hit || hit.p !== 0)) {
+    if (
+      a.touch &&
+      manual &&
+      selected.length &&
+      (!hit || hit.p !== 0 || (hit.buildRemaining && props.builders.length))
+    ) {
       command(pos, true)
       return
     }

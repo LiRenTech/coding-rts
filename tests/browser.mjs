@@ -49,6 +49,12 @@ try {
       [1160, 'construction'],
       [1000, 'ready'],
     ])
+    // Inspect the real gain on the final output, independently of spatial attenuation.
+    const connect = AudioNode.prototype.connect
+    AudioNode.prototype.connect = function (node, ...args) {
+      if (this instanceof GainNode && node === this.context.destination) window.masterGain = this.gain
+      return connect.call(this, node, ...args)
+    }
     const createPan = AudioContext.prototype.createStereoPanner
     AudioContext.prototype.createStereoPanner = function () {
       window.lastPanner = createPan.call(this)
@@ -77,21 +83,33 @@ try {
     }
   })
   await page.goto(process.env.GAME_URL ?? 'http://127.0.0.1:4183/coding-rts/')
+  const volume = page.getByRole('slider', { name: '游戏音量' })
+  const checkVolume = async (percent) => {
+    assert.equal(await volume.inputValue(), String(percent))
+    await page.waitForFunction(
+      (expected) => Math.abs(window.masterGain?.value - expected / 100) < 0.001,
+      percent,
+    )
+  }
+  assert.equal(await volume.inputValue(), '100')
+  await volume.fill('35')
+  await title('关闭音效')
+  await page.reload()
+  await title('开启音效')
+  await checkVolume(35)
   await page.waitForSelector('.stage canvas')
   await page.waitForTimeout(400)
   await snap('lobby')
-  const { x, y, width, height } = await page.locator('.stage').boundingBox()
+  const stage = page.locator('.stage')
+  const lobby = await stage.boundingBox()
+  const segments = page.locator('.strength-segment')
+  assert.equal(await segments.count(), 0)
   const drag = async (button, from, to) => {
     await page.mouse.move(...from)
     await page.mouse.down({ button })
     await page.mouse.move(...to, { steps: 5 })
     await page.mouse.up({ button })
   }
-  const pitch = Math.min(width / 224, height / 168)
-  const overview = (point) => [
-    x + width / 2 + (point.x - 112) * pitch,
-    y + height / 2 + (point.y - 84) * pitch,
-  ]
   // Inspect the actual overlay, including redraws while the simulation is paused.
   const waitForLine = (kind) =>
     page.waitForFunction((kind) => {
@@ -125,7 +143,7 @@ try {
           [...stage.querySelectorAll('canvas')].every((c) => c.width === Math.round(expected))
         )
       },
-      open ? width : page.viewportSize().width,
+      open ? lobby.width : page.viewportSize().width,
     )
     await sidebar.waitFor({ state: open ? 'visible' : 'hidden' })
     assert.equal(await toggle.getAttribute('aria-expanded'), String(open))
@@ -134,15 +152,17 @@ try {
   await setSidebar(false)
   await snap('collapsed')
   await setSidebar(true)
-  const fit = Math.round((100 * Math.min(width / 224, height / 168)) / 16) + '%'
-  const waitForFit = () =>
-    page.waitForFunction((z) => document.querySelector('.zoom b').textContent === z, fit)
-  await page.mouse.move(x + width / 2, y + height / 2)
+  const waitForFit = async () => {
+    const { width, height } = await stage.boundingBox()
+    const fit = Math.round((100 * Math.min(width / 224, height / 168)) / 16) + '%'
+    await page.waitForFunction((z) => document.querySelector('.zoom b').textContent === z, fit)
+  }
+  await page.mouse.move(lobby.x + lobby.width / 2, lobby.y + lobby.height / 2)
   await page.mouse.wheel(0, 1200)
   await page.waitForFunction(() => document.querySelector('[title="缩小"]').disabled)
-  await page.mouse.move(x + width * 0.2, y + height * 0.25)
+  await page.mouse.move(lobby.x + lobby.width * 0.2, lobby.y + lobby.height * 0.25)
   await page.mouse.down({ button: 'middle' })
-  await page.mouse.move(x + width * 0.7, y + height * 0.75, { steps: 8 })
+  await page.mouse.move(lobby.x + lobby.width * 0.7, lobby.y + lobby.height * 0.75, { steps: 8 })
   await page.mouse.up({ button: 'middle' })
   await page.waitForFunction(() => {
     const canvas = document.querySelectorAll('.stage canvas')[1]
@@ -168,20 +188,42 @@ try {
   await page.getByRole('button', { name: 'P3 加入 A 队' }).click()
   await click('完成')
   await click('开始对局')
+  await segments.first().waitFor()
+  assert.deepEqual(await segments.allTextContents(), ['P1', 'P2', 'P3', 'P4'])
+  assert.ok(await segments.evaluateAll((bars) => bars.every((bar) => bar.style.flexGrow === '25')))
+  await page.locator('.strength-track').evaluate((track) => {
+    track.addEventListener('transitionrun', (event) => {
+      if (event.propertyName === 'flex-grow') window.strengthAnimated = true
+    })
+  })
+  const { x, y, width, height } = await stage.boundingBox()
+  const pitch = Math.min(width / 224, height / 168)
+  const overview = (point) => [
+    x + width / 2 + (point.x - 112) * pitch,
+    y + height / 2 + (point.y - 84) * pitch,
+  ]
   await page.waitForTimeout(950)
-  await changedArea({ x: 459, y: 84, width: 112, height: 83 })
+  await changedArea({ x: 459, y: y + 18, width: 112, height: 83 })
   await title('暂停')
   await page.waitForTimeout(300)
   await title('操作指南')
   await click('知道了')
   assert.ok(await page.getByTitle('继续', { exact: true }).isVisible())
+  assert.equal(await page.locator('.items').count(), 0)
   await page.keyboard.press('q')
   assert.match(await page.locator('.selection').innerText(), /3/)
   await page.keyboard.press('Escape')
   await page.locator('.selection').waitFor({ state: 'detached' })
   const coords = (u, v) => [x + width / 2 + u * 24, y + height / 2 + v * 24]
   await page.waitForFunction(() => window.samplesDecoded === 12 && window.samplesPlayed > 0)
+  await volume.press('ArrowRight')
+  await checkVolume(36)
+  await volume.fill('0')
+  await checkVolume(0)
+  await title('开启音效')
+  await checkVolume(36)
   await title('关闭音效')
+  await checkVolume(0)
   const mutedCount = await page.evaluate(() => window.samplesPlayed)
   await drag('left', coords(-5, -2), coords(5, 4.5))
   const groups = page.locator('.selection button')
@@ -210,6 +252,9 @@ try {
   assert.equal(await page.evaluate(() => window.orders.length), beforePan)
   await page.mouse.click(...coords(4, 2))
   assert.match(await page.locator('.detail h3').innerText(), /大本营/)
+  assert.match(await page.locator('.detail small').innerText(), /范围半径 16 格/)
+  assert.match(await page.locator('.detail small').innerText(), /\+9 金\/秒/)
+  assert.equal(await page.locator('.funds small').innerText(), '+15/秒')
   await waitForLine('none')
   await drag('middle', coords(4, 2), coords(0, 0))
   assert.equal(await page.evaluate(() => window.orders.length), beforePan)
@@ -224,9 +269,11 @@ try {
   assert.equal(await page.evaluate(() => window.orders.length), beforePan)
   assert.equal(await page.evaluate(() => window.samplesPlayed), mutedCount)
   await title('开启音效')
+  await checkVolume(36)
   const completed = () =>
     page.evaluate(() => window.played.flatMap((s) => (s.completion ? [s.completion] : [])))
   await page.mouse.click(...coords(3.7, 0.25))
+  assert.ok(await page.locator('.item').filter({ hasText: '建造者' }).isEnabled())
   await page.locator('.item').filter({ hasText: '小坦克' }).click()
   await page.waitForSelector('.queue')
   await page.mouse.click(...coords(0, 0))
@@ -246,9 +293,15 @@ try {
     return hud.getContext('2d').getImageData(hud.width / 2 - 60, hud.height / 2 - 60, 1, 1).data[3] > 200
   })
   await checkGrid(false)
+  assert.ok(await page.locator('.item').filter({ hasText: '建造者' }).isEnabled())
+  assert.equal(await page.locator('.item').filter({ hasText: '机枪炮塔' }).count(), 0)
+  await page.mouse.click(...coords(0, -4))
+  assert.match(await page.locator('.detail h3').innerText(), /建造者/)
+  assert.match(await page.locator('.items h3').innerText(), /半径 6 格/)
+  assert.equal(await page.locator('.items button').count(), 8)
   await page.locator('.items').getByText('机枪炮塔').click()
   await checkGrid(true)
-  await page.mouse.move(...coords(8, 4))
+  await page.mouse.move(...coords(-5, -5))
   await snap('build-grid')
   await page.mouse.click(...coords(8, 4), { button: 'right' })
   await checkGrid(false)
@@ -260,32 +313,60 @@ try {
   await page.getByText('距离其他建筑太近', { exact: true }).waitFor()
   assert.deepEqual(await completed(), [], 'initial assets, queueing and rejected orders stay silent')
   assert.equal(await page.evaluate(() => window.played.filter((s) => s.buildStart).length), 0)
-  // On this seed the tile 18 columns east and 5 rows south is open ground, beyond the old HQ radius.
-  await page.mouse.click(...coords(18, 5))
+  await page.mouse.move(...coords(18, 5))
+  await page
+    .locator('.toast')
+    .filter({ hasText: /圈外自动前往/ })
+    .waitFor()
+  assert.ok(await page.locator('.placing').isVisible())
+  assert.equal(await page.evaluate(() => window.orders.filter((o) => o.type === 'build').length), 0)
+  await page.mouse.click(...coords(-5, -5))
+  assert.ok(
+    await page.evaluate(
+      () =>
+        window.orders.at(-1).id ===
+        window.simulation.entities.find((u) => u.kind === 'builder' && u.p === 0).id,
+    ),
+  )
   await page.waitForFunction(() => !document.querySelector('.placing'))
   await page.waitForFunction(() => window.played.filter((s) => s.buildStart).length === 1)
   await checkGrid(false)
-  await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
+  await page.waitForFunction(() =>
+    window.simulation.entities.some((unit) => unit.p === 0 && unit.kind === 'turret' && unit.hp === 1),
+  )
+  await page.mouse.click(...coords(-5, -5))
+  const progress = page.getByRole('progressbar', { name: '建造进度' })
+  assert.equal(await progress.getAttribute('aria-valuenow'), '0')
+  assert.match(await page.locator('.detail small').innerText(), /建造中.*剩余 4 秒.*生命值 1$/)
   await title('单步推进')
+  await page.waitForFunction(() => Number(document.querySelector('[role=progressbar]').ariaValueNow) > 0)
+  assert.deepEqual(await completed(), [])
   assert.equal(await page.evaluate(() => window.played.filter((s) => s.buildStart).length), 1)
+  await title('继续')
+  await page.waitForFunction(
+    () => Number(document.querySelector('[role=progressbar]').ariaValueNow) >= 40,
+  )
   await snap('manual')
-  assert.deepEqual(await completed(), ['construction'])
+  await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
+  await title('暂停')
+  await progress.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => window.strengthAnimated)
+  assert.deepEqual(await completed(), ['ready', 'construction'])
   const tower = await page.evaluate(() =>
     window.simulation.entities.find((e) => e.p === 0 && e.kind === 'turret'),
   )
   // Check the lower edge on the HUD at two different zoom levels.
-  const checkRange = ([cx, cy], size, visible) =>
+  const checkRange = ([cx, cy], size, visible, radius = 7.5) =>
     page.waitForFunction(
       ([u, v, show]) => {
         const hud = document.querySelectorAll('.stage canvas')[1]
         const alpha = hud.getContext('2d').getImageData(Math.floor(u), Math.floor(v), 1, 1).data[3]
         return show ? alpha > 180 : alpha === 0
       },
-      [cx - x, cy - y + 7.5 * size, visible],
+      [cx - x, cy - y + radius * size, visible],
     )
-  await page.mouse.click(...coords(18, 5))
   await page.locator('.detail small').filter({ hasText: '范围半径 7.5 格' }).waitFor()
-  await checkRange(coords(18, 5), 24, true)
+  await checkRange(coords(-5, -5), 24, true)
   await snap('tower-range')
   await page.mouse.move(...coords(2, 1))
   await page.mouse.wheel(0, -280)
@@ -297,6 +378,13 @@ try {
   await checkRange(overview(tower), pitch, true)
   await page.keyboard.press('Escape')
   await checkRange(overview(tower), pitch, false)
+  const home = await page.evaluate(() =>
+    window.simulation.entities.find((unit) => unit.kind === 'hq' && unit.p === 0),
+  )
+  await page.mouse.click(...overview(home))
+  await checkRange(overview(home), pitch, true, 16)
+  await page.keyboard.press('Escape')
+  await checkRange(overview(home), pitch, false, 16)
   const [enemyBase, enemyUnit] = await page.evaluate(() =>
     ['hq', 'tank'].map((kind) => window.simulation.entities.find((e) => e.p === 1 && e.kind === kind)),
   )
@@ -318,6 +406,7 @@ try {
           return red(10, 10) === (show && (base.p === 1 || base.p === 3)) && !red(13, 13)
         })
     }, visible)
+  await page.mouse.click(...overview({ x: home.x, y: home.y - 4 }))
   await page.locator('.items').getByText('机枪炮塔').click()
   const protectedSite = overview({ x: enemyBase.x - 7, y: enemyBase.y - 5 })
   await page.mouse.move(...protectedSite)
@@ -329,9 +418,12 @@ try {
   await page.mouse.click(...protectedSite)
   assert.equal(await page.locator('.funds b').innerText(), gold)
   assert.ok(await page.locator('.placing').isVisible())
-  const openSite = overview({ x: enemyBase.x, y: enemyBase.y - 20 })
+  const openSite = overview({ x: home.x + 8, y: home.y + 4 })
   await page.mouse.move(...openSite)
-  await page.getByText('点击放置机枪炮塔 · 右键取消', { exact: true }).waitFor()
+  await page
+    .locator('.toast')
+    .filter({ hasText: /圈外自动前往/ })
+    .waitFor()
   await page.mouse.click(...openSite, { button: 'right' })
   await page.locator('.toast').waitFor({ state: 'detached' })
   await checkZones(false)
@@ -359,6 +451,7 @@ try {
   await click('8×')
   await page.waitForFunction(() => document.querySelector('.clock').innerText >= '00:04')
   await snap('move')
+  await page.mouse.click(x + width / 2, y + height / 2 - 32 * 4)
   await page.locator('.items').getByText('空军工厂').click()
   await title('暂停')
   const balance = await page.locator('.funds b').innerText()
@@ -366,12 +459,15 @@ try {
   await page.waitForFunction((old) => document.querySelector('.funds b').innerText !== old, balance)
   await page.mouse.click(x + width / 2 + 32 * 5, y + height / 2 - 32 * 5)
   await page.waitForSelector('.items button:has-text("直升机")')
+  assert.ok(await page.locator('.items button:has-text("直升机")').isDisabled())
+  assert.equal(await progress.getAttribute('aria-valuenow'), '0')
   await title('继续')
+  await progress.waitFor({ state: 'detached' })
   await page.locator('.items button:has-text("直升机")').click()
-  await page.waitForFunction(() => document.querySelector('.funds').innerText.includes('5 / 65'))
+  await page.waitForFunction(() => document.querySelector('.funds').innerText.includes('6 / 65'))
   await click('1×')
   await snap('rotor')
-  assert.deepEqual(await completed(), ['construction', 'ready', 'construction', 'ready'])
+  assert.deepEqual(await completed(), ['ready', 'construction', 'construction', 'ready'])
   await changedArea({ x: 590, y: 270, width: 200, height: 160 })
   await click('返回对局设置')
   await click('返回设置')
@@ -450,7 +546,12 @@ try {
   const mineCode = await manual.locator('#map .snippet code').textContent()
   await manual.setViewportSize({ width: 360, height: 740 })
   await manual.getByLabel('跳转到章节').selectOption('catalog')
-  assert.equal(await manual.locator('#catalog tbody tr').count(), 16)
+  assert.equal(await manual.locator('#catalog tbody tr').count(), 19)
+  assert.match(await manual.locator('#catalog tbody tr').nth(1).innerText(), /12 秒.*每秒 \+6 金币/)
+  assert.match(
+    await manual.locator('#catalog tbody tr').first().innerText(),
+    /金币.*自动狙击.*射程 16 格/,
+  )
   assert.ok(await manual.evaluate(() => document.body.scrollWidth <= innerWidth))
   await manual.close()
   await page.bringToFront()
@@ -464,6 +565,7 @@ try {
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   assert.equal(copied, await preview.inputValue())
   assert.match(copied, /先造两座金矿/)
+  assert.match(copied, /buildRemaining/)
   assert.doesNotMatch(copied, /private draft|assessDefense/)
   await page.keyboard.press('Escape')
   await prompt.waitFor({ state: 'detached' })
@@ -536,7 +638,8 @@ try {
   // Postpone the strong opening's first mine so the first two factory runs finish by 10s.
   await script.click()
   await page.keyboard.press('ControlOrMeta+End')
-  await page.keyboard.insertText('\nplan.mineTimes = [80] // edited opening')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('plan.mineTimes = [80] // edited opening')
   await choose('脚本来源', '简单 AI')
   await choose('脚本来源', '强力 AI')
   await click('保存并使用')
@@ -546,11 +649,20 @@ try {
   await click('开始观战')
   await click('8×')
   await setSidebar(false)
-  await page.waitForFunction(() => document.querySelector('.clock').innerText >= '00:08')
+  await page.waitForFunction(
+    (offset) =>
+      window.played
+        .filter((sound) => sound.completion)
+        .slice(offset)
+        .some((sound) => sound.completion === 'construction'),
+    manualCount,
+  )
   await setSidebar(true)
   await snap('watch')
   await page.waitForFunction(() =>
-    window.simulation.entities.some((e) => e.p !== 0 && window.simulation.goals[e.id]),
+    window.simulation.entities.some(
+      (e) => e.p !== 0 && ['move', 'attack'].includes(window.simulation.goals[e.id]?.type),
+    ),
   )
   await title('暂停')
   assert.equal(
@@ -560,7 +672,9 @@ try {
     1,
   )
   const other = await page.evaluate(() =>
-    window.simulation.entities.find((e) => e.p !== 0 && window.simulation.goals[e.id]),
+    window.simulation.entities.find(
+      (e) => e.p !== 0 && ['move', 'attack'].includes(window.simulation.goals[e.id]?.type),
+    ),
   )
   await page.mouse.click(...overview(other))
   await waitForLine(await page.evaluate((id) => window.simulation.goals[id].type, other.id))
@@ -605,6 +719,9 @@ try {
   assert.equal(await page.getByLabel('P12 队伍').innerText(), 'A 队')
   await click('开始对局')
   await page.locator('button.score-row').last().waitFor()
+  assert.equal(await segments.count(), 12)
+  assert.equal(await segments.first().innerText(), '晨星')
+  assert.equal(await segments.first().evaluate((el) => el.style.backgroundColor), paint)
   assert.equal(await page.locator('button.score-row b').first().innerText(), '晨星')
   assert.equal(await page.locator('button.score-row b').last().innerText(), '北风')
   assert.equal(
@@ -648,7 +765,19 @@ try {
   await choose('P2 控制方式', '简单 AI')
   await click('开始观战')
   await click('8×')
-  await page.waitForSelector('.result', { timeout: 45000 })
+  await page.waitForSelector('.result, .script-error', { timeout: 75000 })
+  assert.deepEqual(await page.locator('.script-error').allInnerTexts(), [])
+  assert.ok((await page.evaluate(() => window.simulation.tick)) <= 6000)
+  await page.waitForFunction(() => {
+    const track = document.querySelector('.strength-track')
+    if (track.getAnimations({ subtree: true }).length) return false
+    return [...track.children].every((bar, index) =>
+      window.simulation.players[index].alive
+        ? bar.offsetWidth === track.offsetWidth
+        : bar.offsetWidth === 0,
+    )
+  })
+  assert.equal(await page.locator('.strength-segment:visible').count(), 1)
   await snap('victory')
   assert.match(await page.locator('.result h2').innerText(), /队获胜/)
   const battle = await page.evaluate(() =>
@@ -669,6 +798,7 @@ try {
   await click('再来一局')
   await page.waitForFunction(() => document.querySelector('.clock').innerText === '00:00')
   assert.equal(await page.locator('.result').count(), 0)
+  assert.ok(await segments.evaluateAll((bars) => bars.every((bar) => bar.style.flexGrow === '50')))
   const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   touch.on('pageerror', (e) => errors.push(String(e)))
   await touch.goto(page.url())
@@ -691,14 +821,32 @@ try {
   await touch.locator('.seed-bar input').fill('20')
   await touch.getByTitle('应用种子').tap()
   await touch.getByText('开始对局', { exact: true }).tap()
+  await touch.getByText('定位建造者', { exact: true }).tap()
   const port = touch.locator('.items button').filter({ hasText: '海军工厂' })
   await port.waitFor()
+  assert.ok(await touch.locator('.strength-track').isVisible())
+  assert.ok(await touch.evaluate(() => document.querySelector('header').scrollWidth <= innerWidth))
   assert.ok(await port.isDisabled())
   assert.match(await port.innerText(), /无水域/)
+  await touch.getByTitle('暂停', { exact: true }).tap()
+  await touch.setViewportSize({ width: 320, height: 760 })
+  const mobileVolume = touch.getByRole('slider', { name: '游戏音量' })
+  const bar = await mobileVolume.boundingBox()
+  assert.ok(bar.x + bar.width <= 320)
+  await mobileVolume.tap({ position: { x: bar.width / 2, y: bar.height / 2 } })
+  assert.ok(Math.abs(Number(await mobileVolume.inputValue()) - 50) < 5)
   await touch.close()
 
   const batch = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   await batch.addInitScript(() => {
+    const send = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message?.type === 'start')
+        this.addEventListener('message', ({ data }) => {
+          window.simulation = data
+        })
+      return send.call(this, message, ...args)
+    }
     localStorage.setItem(
       'coding-rts.settings.v1',
       JSON.stringify({
@@ -722,22 +870,86 @@ try {
   await batch.getByText('开始对局', { exact: true }).click()
   await batch.getByTitle('暂停', { exact: true }).click()
   await batch.waitForTimeout(950)
+  await batch.mouse.click(...coords(0, -4))
   await batch.locator('.items button').filter({ hasText: '陆军工厂' }).click()
-  await batch.mouse.click(...coords(18, 5))
+  await batch.mouse.click(...coords(5, -4))
   await batch.waitForFunction(() => !document.querySelector('.placing'))
-  await batch.mouse.move(...coords(-5, -2))
+  await batch.mouse.move(...coords(-5, -5))
   await batch.mouse.down()
   await batch.mouse.move(...coords(20, 7))
   await batch.mouse.up()
   await batch.locator('.selection button').filter({ hasText: '陆军工厂' }).click()
   const tanks = batch.locator('.items button').filter({ hasText: '小坦克' })
+  assert.match(await tanks.innerText(), /×1[\s\S]*90/)
+  assert.match(await batch.locator('.batch-hint').innerText(), /1 座工厂建造中/)
+  await batch.getByText('8×', { exact: true }).click()
+  await batch.getByTitle('继续', { exact: true }).click()
+  await batch.locator('.items h3').filter({ hasText: '总队列 0 / 30' }).waitFor()
+  await batch.getByTitle('暂停', { exact: true }).click()
   assert.match(await tanks.innerText(), /×2[\s\S]*180/)
   await tanks.click()
   await batch.locator('.items h3').filter({ hasText: '总队列 2 / 30' }).waitFor()
+  await batch.keyboard.press('Escape')
+  await batch.getByTitle('继续', { exact: true }).click()
+  await batch.mouse.click(...coords(0, -4))
+  const mine = batch.locator('.items button').filter({ hasText: '金矿' })
+  await mine.click()
+  await batch.getByTitle('暂停', { exact: true }).click()
+  const oldBalance = Number(await batch.locator('.funds b').innerText())
+  await batch.mouse.click(...coords(0, -6))
+  await batch
+    .locator('.funds b')
+    .filter({ hasText: String(oldBalance - 320) })
+    .waitFor()
+  await batch.mouse.click(...coords(0, -6))
+  await batch.getByRole('progressbar', { name: '建造进度' }).waitFor()
+  assert.equal(await batch.locator('.funds small').innerText(), '+15/秒')
+  await batch.getByTitle('继续', { exact: true }).click()
+  await batch.locator('.funds small').filter({ hasText: '+21/秒' }).waitFor()
+  assert.match(await batch.locator('.detail small').innerText(), /400 \/ 400.*\+6 金\/秒/)
+  // A distant order reserves a site, stop pauses it, and both workers can resume it.
+  await batch.mouse.click(...coords(0, 0))
+  await batch.locator('.items button').filter({ hasText: '建造者' }).click()
+  await batch.waitForFunction(
+    () =>
+      window.simulation.entities.filter((u) => u.p === 0 && u.kind === 'builder').length === 2 &&
+      window.simulation.players[0].gold >= 320,
+  )
+  await batch.getByTitle('暂停', { exact: true }).click()
+  const workers = await batch.evaluate(() =>
+    window.simulation.entities.filter((u) => u.p === 0 && u.kind === 'builder'),
+  )
+  const site = coords(-12, -4)
+  await batch.mouse.dblclick(...coords(0, -4))
+  assert.match(await batch.locator('.selection').innerText(), /建造者[\s\S]*×2/)
+  await mine.click()
+  await batch.mouse.click(...site)
+  await batch.waitForFunction((workers) => {
+    const { goals } = window.simulation
+    const [a, b] = workers.map((w) => goals[w.id])
+    return a?.type === 'build' && b?.type === 'build' && a.target === b.target
+  }, workers)
+  await batch.getByText('停止施工', { exact: true }).click()
+  await batch.mouse.click(...site)
+  await batch.locator('.detail small').filter({ hasText: '施工暂停' }).waitFor()
+  const paid = await batch.locator('.funds b').innerText()
+  const origin = await batch.evaluate(() => window.simulation.entities[0])
+  for (const worker of workers) {
+    await batch.mouse.click(...coords(worker.x - origin.x, worker.y - origin.y))
+    await batch.mouse.click(...site, { button: 'right' })
+    await batch.locator('.detail small').filter({ hasText: '正在前往金矿' }).waitFor()
+  }
+  await batch.mouse.click(...site)
+  await batch.locator('.detail small').filter({ hasText: '赶往工地 0%' }).waitFor()
+  assert.equal(await batch.locator('.funds b').innerText(), paid)
+  await batch.getByTitle('继续', { exact: true }).click()
+  await batch.locator('.detail small').filter({ hasText: '2 倍速' }).waitFor()
+  if (process.env.SCREENSHOTS) await batch.screenshot({ path: '/tmp/coding-cooperation.png' })
+  await batch.locator('.funds small').filter({ hasText: '+27/秒' }).waitFor()
   await batch.close()
   assert.deepEqual(errors, [])
   console.log(
-    'Browser checks passed: seeded map, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, construction, production, alliances, API manual, prompt copy/paste, script trial and error copy, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
+    'Browser checks passed: seeded map, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, remote and cooperative construction, production, alliances, API manual, prompt copy/paste, script trial and error copy, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
   )
 } finally {
   await browser.close()

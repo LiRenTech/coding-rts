@@ -1,7 +1,9 @@
 import { Container, Sprite, Texture } from 'pixi.js'
+import { defs } from '../game/catalog'
 import { cell, clamp, idx, TICKS_PER_SECOND, W, type Point, type State } from '../game/model'
 import { stream } from '../game/random'
-import { BUILDING_HALF_SIZE } from './buildGrid'
+import { chassisHalfSize, spriteScale } from './art'
+import { buildingHalfSize } from './buildGrid'
 import type { Viewport } from './camera'
 import { canvas, OVERVIEW_PITCH, S, treeBrush } from './ground'
 import { treeSize, type Tree } from './trees'
@@ -24,6 +26,8 @@ export class Forest extends Container {
   private groves = new Map<number, Grove>()
   private removed = new Set<Tree>()
   private sites = 0
+  private tick = -1
+  private positions = new Map<number, Point>()
   private clouds = new Map<number, Clearing>()
   private brushes = new Map<number, ReturnType<typeof treeBrush>>()
   reset(trees: Tree[]) {
@@ -58,47 +62,98 @@ export class Forest extends Container {
     this.removed.clear()
     this.clouds.clear()
     this.sites = 0
+    this.tick = -1
+    this.positions.clear()
   }
 
-  // Include the crowns of trees rooted immediately below the footprint.
-  // Remove complete trees rather than cutting rectangular holes in branches.
-  private clearSite(site: Point) {
-    const x = site.x * S,
-      y = site.y * S
-    const half = BUILDING_HALF_SIZE * S
-    const left = x - half - PAD,
-      right = x + half + PAD
-    const top = y - half - 2,
-      bottom = y + half + TOP
-    const cleared: Tree[] = []
+  private clearTrees(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+    hit: (tree: Tree) => boolean,
+    cleared?: Tree[],
+  ) {
     for (let v = Math.floor(top / CHUNK); v <= Math.floor(bottom / CHUNK); v++) {
       for (let u = Math.floor(left / CHUNK); u <= Math.floor(right / CHUNK); u++) {
         const g = this.groves.get(u + v * STRIDE)
         if (!g) continue
         for (const t of g.trees) {
-          if (t.x < left || t.x >= right || t.y < top || t.y >= bottom || this.removed.has(t)) continue
-          const { radius, height } = treeSize(t.species, t.variant)
-          if (t.x + radius < x - half || t.x - radius >= x + half || t.y - height >= y + half) continue
+          if (t.y > bottom) break
+          if (t.y < top || t.x < left || t.x > right || this.removed.has(t) || !hit(t)) continue
           this.removed.add(t)
-          cleared.push(t)
+          cleared?.push(t)
           this.invalidate(g)
         }
       }
     }
+  }
+
+  // Include the crowns of trees rooted immediately below the footprint.
+  // Remove complete trees rather than cutting rectangular holes in branches.
+  private clearSite(site: Point, half: number) {
+    const x = site.x * S,
+      y = site.y * S
+    const cleared: Tree[] = []
+    this.clearTrees(
+      x - half - PAD,
+      y - half - 2,
+      x + half + PAD,
+      y + half + TOP,
+      (tree) => {
+        const { radius, height } = treeSize(tree.species, tree.variant)
+        return tree.x + radius >= x - half && tree.x - radius < x + half && tree.y - height < y + half
+      },
+      cleared,
+    )
     return cleared
   }
 
+  private clearPath(from: Point, to: Point, radius: number) {
+    const dx = to.x - from.x,
+      dy = to.y - from.y
+    const lengthSquared = dx * dx + dy * dy
+    if (!lengthSquared) return
+    this.clearTrees(
+      Math.min(from.x, to.x) - radius,
+      Math.min(from.y, to.y) - radius,
+      Math.max(from.x, to.x) + radius,
+      Math.max(from.y, to.y) + radius,
+      (tree) => {
+        const offsetX = tree.x - from.x,
+          offsetY = tree.y - from.y
+        const along = clamp((offsetX * dx + offsetY * dy) / lengthSquared, 0, 1)
+        return (offsetX - along * dx) ** 2 + (offsetY - along * dy) ** 2 <= radius ** 2
+      },
+    )
+  }
+
   sync(state: State, paused = false) {
+    if (state.tick < this.tick || state.clearedSites.length < this.sites) this.restore()
+    if (state.tick !== this.tick) {
+      const next = new Map<number, Point>()
+      for (const unit of state.entities) {
+        if (defs[unit.kind].layer !== 'land' || unit.hp <= 0) continue
+        const from = this.positions.get(unit.id)
+        const to = { x: unit.x * S, y: unit.y * S }
+        if (from) this.clearPath(from, to, chassisHalfSize(unit.kind) * spriteScale(unit.kind))
+        next.set(unit.id, to)
+      }
+      this.positions = next
+      this.tick = state.tick
+    }
     // This append-only list also covers off-screen construction and snapshots
     // skipped between placement and destruction. Only recent orders make dust.
-    if (state.clearedSites.length < this.sites) this.restore()
     while (this.sites < state.clearedSites.length) {
-      const i = state.clearedSites[this.sites++]
+      const { site: i, kind } = state.clearedSites[this.sites++]
       const site = cell(i)
-      const trees = this.clearSite(site)
+      const trees = this.clearSite(site, buildingHalfSize(kind) * S)
       if (!trees.length) continue
-      const fx = state.fx.find((f) => f.type === 'construction' && idx(f.x, f.y) === i)
-      if (fx?.type === 'construction') this.clouds.set(fx.source, { site, trees, tick: fx.tick })
+      const fx = state.fx
+        .slice()
+        .reverse()
+        .find((f) => f.type === 'buildStart' && idx(f.x, f.y) === i)
+      if (fx?.type === 'buildStart') this.clouds.set(fx.source, { site, trees, tick: fx.tick })
     }
     // Orders can be placed while paused. Leave the new building fully visible
     // with the dust suspended, then continue from that point when play resumes.

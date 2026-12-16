@@ -14,7 +14,7 @@ const duration = 2
 const cascadeTicks = 4
 const fade = (value: number) => clamp(value, 0, 1)
 
-// Only structures removed because their HQ fell are staggered. Direct kills
+// Only structures removed on player elimination are staggered. Direct kills
 // always start at the exact impact tick.
 export function destructionTick(fx: Boom) {
   return (

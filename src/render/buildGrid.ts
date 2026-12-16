@@ -39,15 +39,14 @@ export function drawBuildGrid(c: CanvasRenderingContext2D, view: Viewport) {
   c.restore()
 }
 
-// Every placeable building uses the same three-cell footprint, independent
-// of the minimum on-screen size of a strategic icon.
-export const BUILDING_HALF_SIZE = 1.5
+// Tree clearing uses the actual footprint even when the strategic icon is larger.
+export const buildingHalfSize = (kind?: Kind) => (kind === 'hq' ? 2.5 : 1.5)
 
 // Round outward for the off-centre starting mine and factory.
 export function buildingBox(view: Viewport, pos: Point, kind?: Kind): Box {
   const hq = kind === 'hq'
   // At extreme zoom-out, also enclose the minimum-size strategic icon.
-  const half = Math.max(hq ? 2.5 : BUILDING_HALF_SIZE, (hq ? 9 : 4) / view.size)
+  const half = Math.max(buildingHalfSize(kind), (hq ? 9 : 4) / view.size)
   const left = Math.floor(pos.x - half),
     top = Math.floor(pos.y - half)
   return {
@@ -84,6 +83,33 @@ export function drawBuildingBox(c: CanvasRenderingContext2D, box: Box, valid?: b
       }
     }
     c.stroke()
+  }
+  c.restore()
+}
+
+export function drawConstruction(c: CanvasRenderingContext2D, box: Box, progress: number) {
+  const width = Math.round(clamp(box.width, 16, 100))
+  const left = Math.round(box.x + (box.width - width) / 2)
+  const top = Math.round(box.y) - 10
+  const height = width < 26 ? 3 : 5
+  c.save()
+  c.fillStyle = '#101921'
+  c.fillRect(left - 1, top - 1, width + 2, height + 2)
+  c.fillStyle = '#674921'
+  c.fillRect(left, top, width, height)
+  c.fillStyle = '#ffc453'
+  c.fillRect(left, top, width * progress, height)
+  if (width >= 26) {
+    c.fillStyle = '#ffecaa'
+    c.fillRect(left, top, width * progress, 1)
+    const base = Math.round(box.y + box.height) - 8
+    c.fillStyle = '#192028'
+    c.fillRect(left, base, width, 6)
+    c.fillStyle = '#ffbb45'
+    for (let offset = 2; offset < width - 6; offset += 9) {
+      c.fillRect(left + offset + 2, base + 1, 4, 2)
+      c.fillRect(left + offset, base + 3, 4, 2)
+    }
   }
   c.restore()
 }

@@ -107,7 +107,8 @@ class GameAudio {
   private output?: GainNode
   private buffers = new Map<Cue, Promise<AudioBuffer | undefined>>()
   private active = new Set<Voice>()
-  private enabled = true
+  private master?: GainNode
+  private volume = 1
   private session = 0
   private view?: View
   private budgets = {
@@ -146,7 +147,10 @@ class GameAudio {
       compressor.ratio.value = 4
       compressor.attack.value = 0.006
       compressor.release.value = 0.25
-      bus.connect(compressor).connect(ctx.destination)
+      // Control the entire mix after compression, preserving the original mix at 100%.
+      this.master = ctx.createGain()
+      this.master.gain.value = this.volume
+      bus.connect(compressor).connect(this.master).connect(ctx.destination)
       for (const name of samples) {
         this.buffers.set(
           name,
@@ -165,10 +169,12 @@ class GameAudio {
     }
     if (this.context.state === 'suspended') void this.context.resume().catch(() => {})
   }
-  setEnabled(enabled: boolean) {
-    this.enabled = enabled
-    if (enabled) this.play('toggle')
-    else this.stop(0.025)
+  setVolume(percent: number) {
+    this.volume = clamp(percent, 0, 100) / 100
+    if (this.master) {
+      this.master.gain.setTargetAtTime(this.volume, this.master.context.currentTime, 0.012)
+    }
+    if (!this.volume) this.stop(0.025)
   }
   private retire(v: Voice, seconds: number) {
     const now = this.context!.currentTime
@@ -182,7 +188,7 @@ class GameAudio {
     for (const v of this.active) this.retire(v, seconds)
   }
   play(name: Cue, { point, volume = 1, delay = 0, ambient = false }: Options = {}) {
-    if (!this.enabled || typeof AudioContext === 'undefined') return
+    if (!this.volume || typeof AudioContext === 'undefined') return
     try {
       this.unlock()
     } catch {
@@ -190,7 +196,7 @@ class GameAudio {
     }
     const session = this.session
     void this.buffers.get(name)?.then((buffer) => {
-      if (!buffer || !this.enabled || session !== this.session) return
+      if (!buffer || !this.volume || session !== this.session) return
       const ctx = this.context!,
         bus = this.output!
       const priority = ambient ? (name.startsWith('hit') ? 0 : 1) : 2
@@ -236,7 +242,7 @@ class GameAudio {
     })
   }
   events(fx: Effect[], player?: number) {
-    if (!this.enabled || !fx.length) return
+    if (!this.volume || !fx.length) return
     const now = performance.now()
     for (const type of ['buildStart', 'construction', 'ready', 'shot', 'boom'] as const) {
       const notification = type === 'buildStart' || type === 'construction' || type === 'ready'

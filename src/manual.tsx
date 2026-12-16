@@ -15,6 +15,7 @@ import {
   productionRules,
   runtimeRules,
   stateFields,
+  victoryRules,
 } from './ai/reference'
 import { mineExample, sample } from './ai/sample'
 import { defs, production, type Kind } from './game/catalog'
@@ -125,6 +126,7 @@ function Opening() {
         每个游戏秒，游戏都会调用一次 <code>onTick(state)</code>。读取 <code>state</code>{' '}
         里的战况，决定下一步，再把指令放进数组返回。没有新指令就返回 <code>[]</code>。
       </p>
+      <p>{victoryRules}</p>
       <h2>第一份脚本</h2>
       <p>
         选择「AI 观战」→「编写 AI
@@ -150,14 +152,14 @@ function Opening() {
       <CodeBlock name="入门示例" code={sample} />
       <p>
         函数参数里的 <code>{'{ me, units, enemies, gold, time }'}</code> 是一种简写，直接取出了{' '}
-        <code>state</code> 中的同名字段。脚本用 <code>filter</code> 筛出部队，用 <code>find</code>{' '}
-        找到敌方大本营，再用 <code>orders.push(...)</code> 把生产和推进指令加入数组。
+        <code>state</code> 中的同名字段。脚本用 <code>filter</code> 筛出小坦克，用 <code>find</code>{' '}
+        依次寻找敌方大本营、工厂和剩余单位，再用 <code>orders.push(...)</code> 加入生产和推进指令。
       </p>
       <p className="tip">
         <Lightbulb size={19} />
         <span>
           把 <code>army.length &gt;= 5</code> 改成 <code>army.length &gt;= 3</code>
-          ，开局就能出发。试着比较两种开局的效果。
+          ，开局就能出发。敌方大本营会自动狙击，试试哪种开局能让更多坦克抵达目标。
         </span>
       </p>
       <h3>让其他 AI 帮你写</h3>
@@ -276,7 +278,7 @@ function BuildExample() {
           strokeDasharray="4 3"
         />
         <text x="347" y="79" textAnchor="middle" fill="#ffb3ab" fontSize="15">
-          敌方禁建区
+          禁建区与大本营射程
         </text>
         <image href={enemyBase} x="320" y="105" width="54" height="54" />
         <image href={pictures.get('mine')} x={x - 22} y="110" width="44" height="44" />
@@ -293,11 +295,12 @@ function BuildExample() {
         </g>
       </svg>
       <output style={{ color }}>
-        state.canBuild("mine", {siteX}, 19.5) → {String(allowed)}
+        state.canBuild(id, "mine", {siteX}, 19.5) → {String(allowed)}
       </output>
       <p>
-        假设地形、间距和金币都满足要求。敌方大本营在 (54.5, 19.5)，禁建区包含半径 {HQ_PROTECTION_RADIUS}{' '}
-        格的圆周。
+        假设 id 指向工地附近的己方建造者，地形、间距和金币都满足要求。敌方大本营在 (54.5,
+        19.5)，红圈内和圆周上都不能建造。 部队可以进入，但距大本营中心 {HQ_PROTECTION_RADIUS}{' '}
+        格时就会进入射程。
       </p>
     </figure>
   )
@@ -308,7 +311,9 @@ function Catalog() {
     <section id="catalog">
       <h2>建筑与兵种</h2>
       <p>
-        代码中的 <code>kind</code> 要用下表里的英文小写名。大本营和金矿自动产金，建筑落成后立即生效。
+        代码中的 <code>kind</code>{' '}
+        要与下表大小写一致。单人施工时间和生产时间都以游戏秒计，不含赶路时间。工地只有 1
+        点生命，表中的生命值是完工后的上限。
       </p>
       <h3>建筑</h3>
       <table>
@@ -317,6 +322,7 @@ function Catalog() {
             <th>名称 / kind</th>
             <th>金币</th>
             <th>生命</th>
+            <th>单人工期</th>
             <th>用途</th>
           </tr>
         </thead>
@@ -328,14 +334,14 @@ function Catalog() {
                 <th scope="row">
                   <Identity kind={kind} />
                 </th>
-                <td>{kind === 'hq' ? '—' : d.cost}</td>
+                <td>{d.cost}</td>
                 <td>{d.hp}</td>
+                <td>{d.seconds ? d.seconds + ' 秒' : '—'}</td>
                 <td>
-                  {d.income
-                    ? `每秒 +${d.income} 金币`
-                    : production[kind]
-                      ? '生产 ' + production[kind].join('、')
-                      : `${targets[d.target]} · 射程 ${d.range} 格`}
+                  {d.income > 0 && `每秒 +${d.income} 金币`}
+                  {production[kind] && (d.income ? ' · ' : '') + '生产 ' + production[kind].join('、')}
+                  {kind === 'hq' && ' · 自动狙击'}
+                  {d.damage > 0 && `${targets[d.target]} · 射程 ${d.range} 格`}
                 </td>
               </tr>
             )
@@ -381,7 +387,7 @@ function Catalog() {
   )
 }
 
-const targets = { all: '全部', surface: '非空中目标', air: '空军', sea: '海军', none: '无' }
+const targets = { all: '全部目标', surface: '非空中目标', air: '空军', sea: '海军', none: '无' }
 
 function Identity({ kind }: { kind: Kind }) {
   return (
@@ -423,11 +429,12 @@ function Manual() {
               ))}
             </ul>
             <p>
-              脚本没有地形数组。选址可以从大本营附近开始，每秒只检查少量候选格。陆军走平地和桥，海军走水域和桥下，空军能跨水域，所有部队都不能穿越高山。
+              脚本没有地形数组。选址可以从建造单位附近开始，每秒只检查少量候选格。陆军走平地和桥，海军走水域和桥下，空军能跨水域，所有部队都不能穿越高山。
             </p>
-            <h3>在基地附近找一处空地</h3>
+            <h3>在建造单位附近找一处空地</h3>
             <p>
-              下面这份独立脚本只负责把金矿补到两座。它在大本营周围试选四个位置，如果都不能建，就等下一秒再试。要和入门示例合用，请把建造逻辑放进同一个{' '}
+              下面这份脚本把金矿补到两座。它只调度空闲的建造单位，优先加入正在建造的金矿。
+              没有在建金矿时，它在一名空闲建造单位周围试选四个位置，找到后让所有能到达的空闲建造单位一起施工。要和入门示例合用，请把建造逻辑放进同一个{' '}
               <code>onTick</code>，并为生产预留金币。
             </p>
             <CodeBlock name="建造第二座金矿" code={mineExample} />

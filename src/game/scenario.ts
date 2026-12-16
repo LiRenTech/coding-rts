@@ -12,6 +12,7 @@ export function createEntity(id: number, p: number, kind: Kind, pos: Point): Ent
     hp: defs[kind].hp,
     angle: pos.x < W / 2 ? 0 : Math.PI,
     aim: building(kind) ? -Math.PI / 2 : pos.x < W / 2 ? 0 : Math.PI,
+    buildRemaining: 0,
     queue: [],
     work: 0,
   }
@@ -41,6 +42,7 @@ export function createScenario(seed: number, playerCount: number) {
     add(p, 'mine', { x: x - 3.45 * sign, y: y + 1 * side })
     for (const dx of [-1.5, 0.5, 2.5])
       add(p, 'tank', { x: x + dx * sign, y: y + (3.2 - Math.abs(dx) * 0.14) })
+    add(p, 'builder', { x, y: y - 4 })
   })
   return { map, state }
 }

@@ -1,23 +1,23 @@
 import { defs, production } from '../game/catalog'
 import {
-  buildingKinds,
   factories,
   stateFields,
   entityFields,
   defFields,
   commands,
   buildRules,
+  victoryRules,
   productionRules,
   runtimeRules,
 } from './reference'
 
-export const defaultStrategy = '先建金矿，持续生产部队。基地遇袭时回防，安全时集结进攻，兼顾防空。'
+export const defaultStrategy =
+  '用建造者在安全位置建金矿，保护工地，及时补充建造单位。优先派空闲建造单位续建或协作，避免打断现有施工。工厂持续生产战斗单位，基地遇袭时回防，兼顾防空。集结后进攻，摧毁敌方大本营后继续清理工厂和剩余单位。'
 
 export function promptFor(strategy: string) {
   const fields = (rows: typeof stateFields) =>
     rows.map(([key, type, help]) => `- ${key} (${type}) ${help}`).join('\n')
-  const catalog = [...buildingKinds, ...factories.flatMap((k) => production[k]!)].map((kind) => {
-    const d = defs[kind]
+  const catalog = Object.entries(defs).map(([kind, d]) => {
     return [
       kind,
       d.name,
@@ -33,13 +33,13 @@ export function promptFor(strategy: string) {
       d.target,
     ].join(' ')
   })
-  return `请为即时战略游戏 Coding RTS 编写一份完整、可直接粘贴运行的 JavaScript 玩家 AI 脚本。胜利条件是保护己方大本营并摧毁所有敌方大本营。地图和玩家数量会变化，同队玩家各自管理资源。
+  return `请为即时战略游戏 Coding RTS 编写一份完整、可直接粘贴运行的 JavaScript 玩家 AI 脚本。${victoryRules}地图和玩家数量会变化，同队玩家各自管理资源。
 
 我的策略要求
 ${strategy.trim() || defaultStrategy}
 
 脚本入口
-在全局定义同步函数 function onTick(state) { ... }。游戏从第 0 秒开始，每个游戏秒自动调用一次。每次返回一个由指令对象组成的数组，无事可做时返回 []。不要自己调用 onTick。state 是当次快照，直接修改它不会改变游戏。不要假设自己是 P1，不要写死实体 ID 或出生坐标。开局有 480 金币、一座大本营、一座金矿、一座陆军工厂和 3 辆小坦克。
+在全局定义同步函数 function onTick(state) { ... }。游戏从第 0 秒开始，每个游戏秒自动调用一次。每次返回一个由指令对象组成的数组，无事可做时返回 []。不要自己调用 onTick。state 是当次快照，直接修改它不会改变游戏。不要假设自己是 P1，不要写死实体 ID 或出生坐标。开局有 480 金币、一座大本营、一座金矿、一座陆军工厂、3 辆小坦克和 1 名建造者。
 
 state 仅有以下成员
 ${fields(stateFields)}
@@ -64,5 +64,5 @@ ${catalog.join('\n')}
 
 运行要求
 ${runtimeRules.join('\n')}
-请检查工厂或目标不存在、金币和人口不足、无法建造等情况。只输出一份包含 onTick 和全部辅助函数的纯 JavaScript 源码，可在代码内写简短中文注释。不要用 Markdown 代码围栏，不要附解释、示例调用、import、export 或 TypeScript 类型。`
+己方或敌方没有大本营时仍须继续决策。战斗编队要排除建造单位。请检查工厂或目标不存在、金币和人口不足、无法建造等情况。只输出一份包含 onTick 和全部辅助函数的纯 JavaScript 源码，可在代码内写简短中文注释。不要用 Markdown 代码围栏，不要附解释、示例调用、import、export 或 TypeScript 类型。`
 }

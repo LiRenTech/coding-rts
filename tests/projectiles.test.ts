@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defs, type Kind } from '../src/game/catalog'
 import { Engine } from '../src/game/engine'
-import { type Attacker, type Projectile, type State } from '../src/game/model'
+import { HQ_PROTECTION_RADIUS, type Attacker, type Projectile, type State } from '../src/game/model'
 import { advance, launch, profiles } from '../src/game/projectiles'
 import { createEntity } from '../src/game/scenario'
 import { CombatView, flightPose, recoilAt } from '../src/render/combat'
@@ -26,7 +26,8 @@ function arena(kind: Attacker, targetKind: Kind = 'mine') {
   const source = unit(4, kind, 10, 10, 0)
   source.aim = 0
   const target = unit(10, targetKind, 15.5)
-  engine.state.entities = [source, target]
+  // Keep the duel active even when the only combatants are defenses or mines.
+  engine.state.entities = [source, target, unit(1, 'factory', 100, 100, 0), unit(8, 'factory', 120, 100)]
   return { engine, source, target }
 }
 function finish(p: Projectile, st: State) {
@@ -53,6 +54,46 @@ test('all attacking units launch visible projectiles before damage, even at clos
     assert.ok(!engine.state.projectiles.includes(bullet))
     assert.ok(engine.state.fx.some((f) => f.type === 'impact' && f.projectile.id === bullet.id))
   }
+})
+
+test('HQ locks onto enemy centres exactly within its construction exclusion circle', () => {
+  for (const kind of ['tank', 'heli', 'ship', 'mine'] as const) {
+    const { engine, source, target } = arena('hq', kind)
+    const ally = unit(13, 'mine', source.x + 4, source.y, 2)
+    engine.state.entities.push(ally)
+    target.x = source.x + HQ_PROTECTION_RADIUS + 0.01
+    engine.step()
+    assert.equal(engine.snapshot().goals[source.id], undefined, kind)
+    assert.equal(engine.state.projectiles.length, 0, kind)
+    target.x = source.x + HQ_PROTECTION_RADIUS
+    engine.step()
+    assert.deepEqual(engine.snapshot().goals[source.id], { type: 'attack', target: target.id })
+    assert.equal(engine.state.projectiles.length, 1)
+    assert.equal(engine.state.projectiles[0].kind, 'hq')
+    engine.step()
+    assert.equal(target.hp, defs[kind].hp - defs.hq.damage, kind)
+    assert.equal(ally.hp, defs.mine.hp)
+  }
+})
+
+test('HQ rotates only its top and fires one single-target shot per cooldown', () => {
+  const { engine, source, target } = arena('hq')
+  const neighbor = unit(9, 'mine', target.x, target.y + 1.4)
+  engine.state.entities.push(neighbor)
+  source.aim = -Math.PI / 2
+  const heading = source.angle
+  for (let tick = 0; tick < 10 && !engine.state.projectiles.length; tick++) engine.step()
+  assert.equal(engine.state.projectiles.length, 1)
+  assert.equal(source.angle, heading)
+  assert.ok(Math.abs(source.aim) < 0.12)
+  for (let tick = 1; tick < defs.hq.cooldown; tick++) {
+    engine.step()
+    assert.equal(engine.state.projectiles.length, 0)
+  }
+  assert.equal(target.hp, defs.mine.hp - defs.hq.damage)
+  assert.equal(neighbor.hp, defs.mine.hp)
+  engine.step()
+  assert.equal(engine.state.projectiles.length, 1)
 })
 
 test('three distinct rounds share one turret cooldown and its catalog damage', () => {
@@ -135,7 +176,10 @@ test('destroying the source does not erase its shot and overkill counts only onc
   for (let tick = 0; tick < 6; tick++) engine.step()
   assert.equal(engine.state.players[0].kills, 1)
   assert.equal(engine.state.projectiles.length, 0)
-  assert.equal(engine.state.entities.length, 0)
+  assert.deepEqual(
+    engine.state.entities.map((e) => e.kind),
+    ['factory', 'factory'],
+  )
 })
 
 test('lost targets leave a final destination and torpedoes ignore non-naval entities', () => {
@@ -161,7 +205,8 @@ test('recoil, shell elevation and short flights interpolate on the simulation cl
   assert.equal(flightPose(p, undefined, 0).lift, 0)
   assert.ok(flightPose(p, undefined, 0.5).lift > 0)
   assert.equal(flightPose(p, undefined, 1).lift, 0)
-  for (const kind of ['turret', 'cannon', 'aa', 'tank', 'heavy', 'ship', 'cruiser', 'heli'] as const) {
+  const rotating = ['hq', 'turret', 'cannon', 'aa', 'tank', 'heavy', 'ship', 'cruiser', 'heli'] as const
+  for (const kind of rotating) {
     assert.ok(recoilAt(kind, 0.15) > 0)
     assert.equal(recoilAt(kind, -1), 0)
     assert.equal(recoilAt(kind, 5), 0)

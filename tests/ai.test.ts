@@ -4,7 +4,15 @@ import { sandbox } from '../src/ai/sandbox'
 import { sample } from '../src/ai/sample'
 import { Engine } from '../src/game/engine'
 import { defs } from '../src/game/catalog'
-import { HQ_PROTECTION_RADIUS, TICKS_PER_SECOND, type Controller } from '../src/game/model'
+import {
+  BUILD_RANGE,
+  distance,
+  HQ_PROTECTION_RADIUS,
+  idx,
+  Tile,
+  TICKS_PER_SECOND,
+  type Controller,
+} from '../src/game/model'
 import { loadBots } from './bots'
 import { createEntity } from '../src/game/scenario'
 
@@ -40,6 +48,49 @@ test('strong AI responds to enemy aircraft while ignoring nearby allies', async 
     )
     const spent = owner === 1 ? defs.aa.cost + defs.heavy.cost : defs.mine.cost + defs.tank.cost
     assert.equal(players[0].gold, 480 - spent)
+  }
+})
+
+test('presets hold small reinforcements until the lead group reaches HQ range', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const engine = duel(level, 'medium')
+    const step = await loadBots(t, engine)
+    const target = engine.state.entities.find((unit) => unit.p === 1 && unit.kind === 'hq')!
+    const [lead, reserve] = engine.state.entities.filter((unit) => unit.p === 0 && unit.kind === 'tank')
+    engine.order(0, { type: 'attack', ids: [lead.id], target: target.id })
+    engine.state.tick = 30 * TICKS_PER_SECOND
+    lead.x = target.x - HQ_PROTECTION_RADIUS - 0.01
+    lead.y = target.y
+    step(0)
+    assert.equal(engine.hasDestination(reserve.id), false, level)
+    lead.x = target.x - HQ_PROTECTION_RADIUS
+    step(0)
+    assert.deepEqual(engine.snapshot().goals[reserve.id], { type: 'attack', target: target.id }, level)
+  }
+})
+
+test('presets wait for a replacement factory without rebuilding or sending early train orders', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const engine = duel(level, 'medium')
+    engine.state.entities = engine.state.entities.filter(
+      (unit) => unit.p !== 0 || unit.kind !== 'factory',
+    )
+    engine.state.players[0].gold = 2000
+    const step = await loadBots(t, engine)
+    const order = t.mock.method(engine, 'order')
+    for (let second = 0; second <= defs.factory.seconds; second++) {
+      step(0)
+      if (second < defs.factory.seconds) {
+        assert.ok(
+          order.mock.calls.every(({ arguments: [, cmd] }) => cmd.type !== 'train'),
+          level,
+        )
+        for (let tick = 0; tick < TICKS_PER_SECOND; tick++) engine.step()
+      }
+    }
+    const factories = engine.state.entities.filter((unit) => unit.p === 0 && unit.kind === 'factory')
+    assert.equal(factories.length, 1, level)
+    assert.equal(factories[0].queue.length, 1, level)
   }
 })
 
@@ -79,31 +130,107 @@ test('sample script runs, cannot access network and cannot block another AI', as
   await assert.rejects(sandbox('fetch("https://example.org")'), /fetch/)
 })
 
-test('custom AI can build across the map only outside enemy HQ protection', async () => {
-  const code = `function onTick({enemies, hqProtectionRadius}) {
-    const base = enemies.find(e => e.kind === 'hq')
+test('scripts cannot bypass builder ownership, type or reachability by submitting raw orders', async (t) => {
+  const engine = duel('custom', 'medium')
+  const worker = engine.state.entities.find((u) => u.p === 0 && u.kind === 'builder')!
+  engine.map.tiles.fill(Tile.Land)
+  for (const dx of [-1, 1])
+    for (const dy of [0, 1])
+      engine.map.tiles[idx(worker.x + dx * (1 - dy), worker.y + dx * dy)] = Tile.Rock
+  const bot = await sandbox(`function onTick({units, enemies, buildRange}) {
+    const worker = units.find(u => u.kind === 'builder')
+    const other = enemies.find(u => u.kind === 'builder')
+    const order = {type:'build', kind:'mine', x:worker.x, y:worker.y-3}
     return [
-      {type:'build', kind:'mine',x:base.x,y:base.y-5},
-      {type:'build', kind:'mine',x:base.x,y:base.y-hqProtectionRadius-4}
+      order,
+      {...order, id: units.find(u => u.kind === 'tank').id},
+      {...order, id: other.id},
+      {...order, id: worker.id, x: worker.x + buildRange + 1}
     ]
-  }`
-  const engine = new Engine({
-    seed: 427681,
-    watch: true,
-    slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'custom', code })),
-  })
-  const bot = await sandbox(code)
-  try {
-    bot.step(engine, 0)
-    const remote = engine.map.starts[1]
-    const mine = engine.state.entities.at(-1)!
-    assert.equal(mine.p, 0)
-    assert.equal(mine.kind, 'mine')
-    assert.deepEqual([mine.x, mine.y], [remote.x, remote.y - HQ_PROTECTION_RADIUS - 4])
-    assert.equal(engine.state.players[0].gold, 480 - defs.mine.cost)
-  } finally {
-    bot.close()
+  }`)
+  t.after(() => bot.close())
+  bot.step(engine, 0)
+  assert.equal(engine.state.players[0].gold, 480)
+  assert.deepEqual(engine.state.clearedSites, [])
+})
+
+test('presets replace lost builders and fight on after both HQs fall', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const e = duel(level, 'medium')
+    const step = await loadBots(t, e)
+    const { state } = e
+    const own = (kind: string) => state.entities.find((u) => u.kind === kind && u.p === 0)!
+    const enemy = (kind: string) => state.entities.find((u) => u.kind === kind && u.p === 1)!
+    own('builder').hp = 0
+    e.step()
+    state.tick = 0
+    step(0)
+    assert.deepEqual(own('hq').queue, ['builder'])
+    own('hq').hp = enemy('hq').hp = 0
+    own('factory').queue = []
+    state.players[0].gold = 500
+    for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) e.step()
+    step(0)
+    assert.deepEqual(own('factory').queue, ['builder'])
+    assert.deepEqual(e.snapshot().goals[own('tank').id], { type: 'attack', target: enemy('factory').id })
+    enemy('factory').hp = 0
+    for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) e.step()
+    step(0)
+    const goal = e.snapshot().goals[own('tank').id]
+    assert.ok(
+      goal?.type === 'attack' &&
+        state.entities.some(
+          (u) => u.p === 1 && u.id === goal.target && (u.kind === 'tank' || u.kind === 'builder'),
+        ),
+    )
   }
+})
+
+test('presets send idle workers back to a stalled site without paying again or interrupting work', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const e = duel(level, 'medium')
+    const worker = e.state.entities.find((u) => u.p === 0 && u.kind === 'builder')!
+    const second = e.state.entities[3]
+    second.kind = 'builder'
+    Object.assign(second, { x: worker.x + 2, y: worker.y })
+    e.order(0, { type: 'build', id: worker.id, kind: 'mine', x: worker.x, y: worker.y - 3 })
+    const site = e.state.entities.at(-1)!
+    e.order(0, { type: 'stop', ids: [worker.id] })
+    e.state.players[0].gold = 0
+    const step = await loadBots(t, e)
+    step(0)
+    for (const u of [worker, second]) assert.equal(e.buildTarget(u.id), site.id, level)
+    e.state.players[0].gold = 2000
+    for (let i = 0; i < 3 * TICKS_PER_SECOND; i++) e.step()
+    step(0)
+    assert.equal(site.buildRemaining, (defs.mine.seconds - 6) * TICKS_PER_SECOND, level)
+    for (const u of [worker, second]) assert.equal(e.buildTarget(u.id), site.id, level)
+  }
+})
+
+test('a lone port can produce a construction ship and restore the AI economy on shore', async (t) => {
+  const e = duel('strong', 'medium')
+  const step = await loadBots(t, e)
+  const port = e.state.entities[1]
+  port.kind = 'port'
+  e.map.tiles[idx(port.x, port.y)] = Tile.Water
+  e.map.tiles[idx(port.x + 1, port.y)] = Tile.Water
+  e.state.entities = e.state.entities.filter((u) => u.p !== 0 || u === port)
+  step(0)
+  assert.deepEqual(port.queue, ['builderShip'])
+  const own = (kind: string) => e.state.entities.find((u) => u.kind === kind && u.p === 0)!
+  for (let second = 1; second <= 90 && !own('factory')?.queue.length; second++) {
+    for (let i = 0; i < TICKS_PER_SECOND; i++) e.step()
+    step(0)
+    if (second === defs.builderShip.seconds) {
+      const ship = own('builderShip')
+      const mine = own('mine')
+      assert.equal(e.map.tiles[idx(ship.x, ship.y)], Tile.Water)
+      assert.equal(e.map.tiles[idx(mine.x, mine.y)], Tile.Land)
+      assert.ok(distance(ship, mine) <= BUILD_RANGE)
+    }
+  }
+  assert.ok(own('factory') && !own('factory').buildRemaining)
 })
 
 test('script queries match the live construction rules and expose only own destinations', async (t) => {
@@ -112,17 +239,18 @@ test('script queries match the live construction rules and expose only own desti
   e.order(0, { type: 'move', ids: [unit.id], x: unit.x + 6, y: unit.y })
   const bot = await sandbox(`
     function onTick({units, enemies, canBuild, defs}) {
-      const {x, y} = units.find(u => u.kind === 'hq')
+      const {id, x, y} = units.find(u => u.kind === 'builder')
       const enemy = enemies.find(u => u.kind === 'hq')
       if (!units.find(u => u.kind === 'tank').hasDestination ||
-          enemies.some(u => 'hasDestination' in u)) throw Error('unexpected destination data')
-      if (canBuild('mine', x, y) || canBuild('mine', enemy.x + 4, enemy.y) ||
-          canBuild('tank', x+8, y) || canBuild('port', x+8, y) ||
-          canBuild('mine', -1, y) || canBuild('mine', NaN, y) ||
-          canBuild() || !canBuild('mine', x+8, y)) throw Error('invalid placement')
+          enemies.some(u => 'hasDestination' in u || 'buildTarget' in u)) throw Error('unexpected destination data')
+      if (canBuild(id, 'mine', x, y+3) || canBuild(id, 'mine', enemy.x + 4, enemy.y) ||
+          canBuild(id, 'tank', x+5, y) || canBuild(id, 'port', x+5, y) ||
+          canBuild(id, 'mine', -1, y) || canBuild(id, 'mine', NaN, y) ||
+          !canBuild(id, 'mine', x+7, y) || canBuild('mine', x+5, y) ||
+          canBuild() || !canBuild(id, 'mine', x+5, y)) throw Error('invalid placement')
       if (defs.tank.layer !== 'land' || defs.mine.cost !== 320) throw Error('catalog mismatch')
       defs.mine.cost = 0
-      return [{type: 'build', kind: 'mine', x: x+8, y}]
+      return [{type: 'build', id, kind: 'mine', x: x+5, y}]
     }
   `)
   t.after(() => bot.close())
@@ -130,8 +258,10 @@ test('script queries match the live construction rules and expose only own desti
   assert.equal(e.state.players[0].gold, 160)
   assert.equal(defs.mine.cost, 320)
   const check = await sandbox(`function onTick({ units, canBuild }) {
-    const {x,y} = units.find(u => u.kind === 'hq')
-    if (canBuild('mine', x-8, y)) throw Error('not affordable')
+    const {id,x,y,buildTarget} = units.find(u => u.kind === 'builder')
+    const site = units.find(u => u.buildRemaining)
+    if (buildTarget !== site.id || !canBuild(id, 'mine', site.x, site.y)) throw Error('cannot resume')
+    if (canBuild(id, 'mine', x-5, y)) throw Error('not affordable')
     return []
   }`)
   t.after(() => check.close())

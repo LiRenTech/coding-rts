@@ -12,9 +12,26 @@ import { newSlot } from '../src/ui/settings'
 test('the copy-ready prompt includes the live catalogue, production rules and both train forms', () => {
   const prompt = promptFor('  ')
   assert.ok(prompt.includes(defaultStrategy))
+  assert.match(prompt, /state.canBuild\(id, kind, x, y\)/)
+  assert.match(prompt, /玩家失去所有大本营、陆海空工厂和可移动单位后才会被淘汰/)
+  assert.match(prompt, /建造船 builderShip/)
+  assert.equal(prompt.split('builder 建造者 land').length, 2)
   assert.match(prompt, /function onTick\(state\)/)
+  assert.match(prompt, /buildRemaining === 0/)
+  assert.match(prompt, /buildTarget/)
+  assert.match(prompt, /两人同时施工用时减半/)
+  assert.match(prompt, /建造中只有 1 点生命/)
+  assert.ok(prompt.includes(`大本营每秒产 ${defs.hq.income} 金币`))
+  assert.ok(prompt.includes(`金矿建造耗时 ${defs.mine.seconds} 秒`))
+  assert.ok(prompt.includes(`每座每秒产 ${defs.mine.income} 金币`))
+  assert.ok(prompt.includes(`等于 state.defs.hq.range（${defs.hq.range} 格）`))
+  assert.ok(
+    prompt.includes(`单发伤害 ${defs.hq.damage}，冷却 ${defs.hq.cooldown / TICKS_PER_SECOND} 秒`),
+  )
   for (const [kind, d] of Object.entries(defs)) {
-    assert.ok(prompt.includes(`${kind} ${d.name} ${d.layer} ${d.cost} ${d.hp} `))
+    assert.ok(
+      prompt.includes(`${kind} ${d.name} ${d.layer} ${d.cost} ${d.hp} ${d.seconds} ${d.income} `),
+    )
   }
   for (const [factory, kinds] of Object.entries(production)) {
     assert.ok(prompt.includes(factory + ' 只能生产 ' + kinds.join('、')))
@@ -22,7 +39,9 @@ test('the copy-ready prompt includes the live catalogue, production rules and bo
   const orders = commands.flatMap((c) => c.examples)
   assert.deepEqual(orders.map((order) => order.type).sort(), [
     'advance',
+    'assist',
     'attack',
+    'build',
     'build',
     'move',
     'stop',
@@ -54,6 +73,9 @@ test('the placement example adds a second mine and stops even with more gold', a
   const mines = () => engine.state.entities.filter((e) => e.p === 0 && e.kind === 'mine')
   bot.step(engine, 0)
   assert.equal(mines().length, 2)
+  const site = mines()[1]
+  assert.equal(site.buildRemaining, defs.mine.seconds * TICKS_PER_SECOND)
+  assert.equal(site.hp, 1)
   engine.state.players[0].gold = 1000
   bot.step(engine, 0)
   assert.equal(mines().length, 2)

@@ -1,5 +1,6 @@
 import { angularDelta, turn, rotatingTop } from './angles'
-import { Paths, neighbors } from './pathfinding'
+import { Paths, neighbors, pathsFor } from './pathfinding'
+import { planBuild } from './construction'
 import { advance, armed, launch, profiles, validTarget } from './projectiles'
 import { createEntity, createScenario } from './scenario'
 import { defs, building, production, type Kind } from './catalog'
@@ -13,7 +14,7 @@ import {
   canEnter,
   areEnemies,
   canSeeIndicators,
-  placement,
+  BUILD_RANGE,
   CAP,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
@@ -27,6 +28,7 @@ import {
 } from './model'
 
 type Task = {
+  site?: Entity
   dest?: number
   target?: number
   moving?: boolean
@@ -48,7 +50,7 @@ export class Engine {
     const { map, state } = createScenario(config.seed, config.slots.length)
     this.map = map
     this.state = state
-    this.paths = new Paths(map)
+    this.paths = pathsFor(map)
     this.serial = state.entities.length
     for (const e of state.entities) this.tasks.set(e.id, { reload: 0 })
   }
@@ -58,7 +60,7 @@ export class Engine {
     this.state.entities.push(e)
     return e
   }
-  private effect(type: 'construction' | 'boom' | 'ready', e: Entity) {
+  private effect(type: 'buildStart' | 'construction' | 'boom' | 'ready', e: Entity) {
     this.state.fx.push({
       id: ++this.effectId,
       ...(type === 'boom' ? { type, kind: e.kind, aim: e.aim, eliminated: e.hp > 0 } : { type }),
@@ -73,6 +75,10 @@ export class Engine {
     for (const e of this.state.entities) {
       if (!canSeeIndicators(this.config, e.p)) continue
       const task = this.tasks.get(e.id)!
+      if (task.site) {
+        goals[e.id] = { type: 'build', target: task.site.id }
+        continue
+      }
       // A directed order takes precedence over incidental encounters along the way.
       const target = task.target ?? (task.dest === undefined ? task.focus : undefined)
       if (target !== undefined) {
@@ -85,6 +91,9 @@ export class Engine {
   }
   hasDestination(id: number) {
     return this.tasks.get(id)?.dest !== undefined
+  }
+  buildTarget(id: number) {
+    return this.tasks.get(id)?.site?.id ?? null
   }
   isEnemy(p: number, q: number) {
     return areEnemies(this.config, p, q)
@@ -102,21 +111,34 @@ export class Engine {
     const st = this.state,
       player = st.players[p]
     if (!player?.alive || st.winner !== null || !cmd || typeof cmd !== 'object') return
-    if (cmd.type === 'build') {
-      if (!inside(cmd.x, cmd.y) || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) return
-      const site = idx(cmd.x, cmd.y)
-      const pos = cell(site)
-      const err = placement(this, p, cmd.kind, pos)
-      if (err) return this.warn(p, err)
-      player.gold -= defs[cmd.kind].cost
-      if (!st.clearedSites.includes(site)) st.clearedSites.push(site)
-      this.effect('construction', this.add(p, cmd.kind, pos))
+    if (cmd.type === 'build' || cmd.type === 'assist') {
+      const plan = planBuild(this, p, cmd)
+      if (typeof plan === 'string') return this.warn(p, plan)
+      let site = plan.existing
+      if (!site) {
+        if (cmd.type !== 'build') return
+        player.gold -= defs[cmd.kind].cost
+        const centre = idx(plan.pos.x, plan.pos.y)
+        if (!st.clearedSites.some((s) => s.site === centre && (s.kind === 'hq' || cmd.kind !== 'hq')))
+          st.clearedSites.push({ site: centre, kind: cmd.kind })
+        site = this.add(p, cmd.kind, plan.pos)
+        site.hp = 1
+        site.buildRemaining = defs[cmd.kind].seconds * TICKS_PER_SECOND
+        this.effect('buildStart', site)
+      }
+      for (const { worker, dest } of plan.assignments) {
+        if (this.tasks.get(worker.id)?.site !== site)
+          this.tasks.set(worker.id, { site, dest, reload: 0 })
+      }
       return
     }
     if (cmd.type === 'train') {
       const ids = new Set('id' in cmd ? [cmd.id] : Array.isArray(cmd.ids) ? cmd.ids : [])
       const factories = st.entities
-        .filter((e) => e.p === p && ids.has(e.id) && production[e.kind]?.includes(cmd.kind))
+        .filter(
+          (e) =>
+            e.p === p && ids.has(e.id) && !e.buildRemaining && production[e.kind]?.includes(cmd.kind),
+        )
         .sort((a, b) => a.queue.length - b.queue.length)
       if (!factories.length) return
       const cost = defs[cmd.kind].cost
@@ -161,7 +183,12 @@ export class Engine {
       }
       const dest = this.paths.destination(defs[e.kind].layer, e, pos)
       const target = cmd.type === 'attack' ? cmd.target : undefined
-      if (dest !== task.dest || target !== task.target || task.moving !== (cmd.type === 'move'))
+      if (
+        task.site ||
+        dest !== task.dest ||
+        target !== task.target ||
+        task.moving !== (cmd.type === 'move')
+      )
         this.tasks.set(e.id, {
           dest,
           target,
@@ -223,8 +250,14 @@ export class Engine {
         t.moving = false
       }
     } else {
-      e.x += ((goal.x - e.x) * v) / d
-      e.y += ((goal.y - e.y) * v) / d
+      const nextX = e.x + ((goal.x - e.x) * v) / d
+      const nextY = e.y + ((goal.y - e.y) * v) / d
+      if (!canEnter(layer, this.map.tiles[idx(nextX, nextY)])) {
+        t.next = undefined
+        return
+      }
+      e.x = nextX
+      e.y = nextY
     }
   }
   private act(e: Entity) {
@@ -248,7 +281,8 @@ export class Engine {
       this.move(e, t)
       return
     }
-    const inRange = (u: Entity) => distance(e, u) <= s.range + (building(u.kind) ? 1.25 : 0.15)
+    const inRange = (u: Entity) =>
+      distance(e, u) <= s.range + (e.kind === 'hq' ? 0 : building(u.kind) ? 1.25 : 0.15)
     let target = explicit && inRange(explicit) ? explicit : undefined
     // A manual attack should pursue the clicked target even when another enemy is closer.
     if (!target && !(manual && explicit)) {
@@ -298,6 +332,26 @@ export class Engine {
       tick: st.tick,
     })
   }
+  private workOnSite(worker: Entity, task: Task) {
+    const site = task.site!
+    if (site.hp <= 0 || !site.buildRemaining) return
+    if (distance(worker, site) > BUILD_RANGE) {
+      task.dest ??=
+        this.paths.withinRange(defs[worker.kind].layer, worker, site, BUILD_RANGE) ?? undefined
+      this.move(worker, task)
+      if (distance(worker, site) > BUILD_RANGE) return
+    }
+    task.dest = task.next = undefined
+    worker.angle = worker.aim = turn(
+      worker.angle,
+      Math.atan2(site.y - worker.y, site.x - worker.x),
+      0.36,
+    )
+    if (--site.buildRemaining === 0) {
+      site.hp = defs[site.kind].hp
+      this.effect('construction', site)
+    }
+  }
   private separate() {
     // Local separation avoids stacking when a squad funnels over a bridge.
     const units = this.state.entities.filter((u) => !building(u.kind))
@@ -309,12 +363,16 @@ export class Engine {
         if (Math.abs(a.x - b.x) > 1.05 || Math.abs(a.y - b.y) > 1.05 || defs[b.kind].layer !== layer)
           continue
         const d = distance(a, b)
-        if (d >= 1.05) continue
+        const spacing = 1.05 - (a.kind === 'builder' ? 0.26 : 0) - (b.kind === 'builder' ? 0.26 : 0)
+        if (d >= spacing) continue
         const angle = d < 0.001 ? a.id : Math.atan2(a.y - b.y, a.x - b.x)
         const push = (u: Entity, dir: number) => {
-          const step = (1.05 - d) * dir * 0.28
+          const step = (spacing - d) * dir * 0.28
           const x = u.x + Math.cos(angle) * step,
             y = u.y + Math.sin(angle) * step
+          // A second worker joining at the edge must not push the first one out of range.
+          const site = this.tasks.get(u.id)?.site
+          if (site && distance(u, site) <= BUILD_RANGE && distance({ x, y }, site) > BUILD_RANGE) return
           if (inside(x, y) && canEnter(layer, this.map.tiles[idx(x, y)])) {
             u.x = x
             u.y = y
@@ -346,14 +404,35 @@ export class Engine {
       })
       return false
     })
+    // Finish construction after normal actions: a completed site activates next tick,
+    // regardless of whether its workers were produced before or after it.
+    const working: { worker: Entity; task: Task }[] = []
     for (const e of [...st.entities]) {
-      if (e.hp <= 0) continue
+      if (e.hp <= 0 || e.buildRemaining) continue
       if (st.tick % TICKS_PER_SECOND === 0) st.players[e.p].gold += defs[e.kind].income
       if (e.queue.length) this.produce(e)
       if (armed(e.kind)) this.act(e)
+      else if (!building(e.kind)) {
+        const task = this.tasks.get(e.id)!
+        if (task.site) working.push({ worker: e, task })
+        else this.move(e, task)
+      }
+    }
+    for (const { worker, task } of working) this.workOnSite(worker, task)
+    for (const { task } of working) {
+      if (task.site!.hp <= 0 || !task.site!.buildRemaining) {
+        task.site = task.dest = task.next = undefined
+      }
     }
     this.separate()
-    for (const e of st.entities) if (e.hp <= 0 && e.kind === 'hq') st.players[e.p].alive = false
+    // A production site keeps its owner in play even while it is being built.
+    const surviving = new Set<number>()
+    for (const e of st.entities) {
+      if (e.hp > 0 && (!building(e.kind) || production[e.kind])) surviving.add(e.p)
+    }
+    st.players.forEach((player, p) => {
+      if (!surviving.has(p)) player.alive = false
+    })
     st.entities = st.entities.filter((e) => {
       if (e.hp > 0 && st.players[e.p].alive) return true
       this.tasks.delete(e.id)
