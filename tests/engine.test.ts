@@ -303,6 +303,8 @@ test('airfields and shipyards produce every unit type on valid terrain', () => {
 })
 test('commands move a squad between bases while respecting terrain', () => {
   const e = game(2)
+  // Isolate navigation from enemy fire while moving into the opposing base.
+  e.state.entities = e.state.entities.filter((u) => u.p === 0 || defs[u.kind].damage === 0)
   const u = e.state.entities[3],
     goal = e.map.starts[1]
   e.order(0, { type: 'move', ids: [u.id], ...goal })

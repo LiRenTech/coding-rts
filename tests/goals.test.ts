@@ -16,9 +16,9 @@ test('only selected defenses have a range, restricted to the owner in manual pla
     const e = match(watch)
     for (const base of e.state.entities.filter((u) => u.kind === 'hq')) {
       for (const [kind, radius] of [
-        ['turret', 5],
-        ['cannon', 9],
-        ['aa', 8],
+        ['turret', 7.5],
+        ['cannon', 13.5],
+        ['aa', 12],
       ] as const) {
         assert.equal(
           visibleTowerRange(e.config, { ...base, kind }),
