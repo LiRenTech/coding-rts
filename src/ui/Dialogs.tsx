@@ -8,6 +8,7 @@ import {
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
   type Config,
+  type Controller,
   type State,
 } from '../game/model'
 import { Select } from './Select'
@@ -94,8 +95,8 @@ export function Guide({ close }: { close: () => void }) {
         </p>
         <h3>自编 AI</h3>
         <p>
-          对局设置中点击“编写 AI 脚本”，为指定玩家保存 JavaScript
-          策略。每秒执行一次，脚本若报错或超时会停止，并在玩家列表显示原因。
+          点击难度左侧的代码图标，查看或修改当前 AI 的 JavaScript
+          脚本。保存后，该席位会使用修改后的自编脚本，原版预设不变。所有脚本每个游戏秒执行一次，若报错或超时会停止，并在玩家列表显示原因。
         </p>
         <p>
           编辑器里的「获取 AI 提示词」可以帮你请外部 AI 编写脚本。也可以打开
@@ -114,6 +115,8 @@ export function Guide({ close }: { close: () => void }) {
   )
 }
 
+type ScriptSelection = { p: number; source: Controller }
+
 export function ScriptDialog({
   config,
   change,
@@ -122,11 +125,11 @@ export function ScriptDialog({
 }: {
   config: Config
   change: (updated: Config) => void
-  editor: number
-  edit: (p?: number) => void
+  editor: ScriptSelection
+  edit: (selection?: ScriptSelection) => void
 }) {
   const closeEditor = () => edit(undefined)
-  const p = editor
+  const { p, source } = editor
   const drafts = useRef(new Map<string, string>())
   const items: [string, string][] = []
   config.slots.forEach(({ team }, i) => {
@@ -139,9 +142,18 @@ export function ScriptDialog({
         <Editor
           key={p}
           p={p}
+          initialSource={source}
           playerSelect={
             <div className="edit-slot">
-              <Select label="脚本玩家" items={items} value={p} change={(s) => edit(Number(s))} />
+              <Select
+                label="脚本玩家"
+                items={items}
+                value={p}
+                change={(s) => {
+                  const next = Number(s)
+                  edit({ p: next, source: config.slots[next].controller })
+                }}
+              />
             </div>
           }
           drafts={drafts.current}

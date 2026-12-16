@@ -3,8 +3,9 @@ import { EditorView, basicSetup } from 'codemirror'
 import { javascript } from '@codemirror/lang-javascript'
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as tag } from '@lezer/highlight'
-import { playerName, type Config } from '../game/model'
+import { playerName, controllers, type Config, type Controller } from '../game/model'
 import { Select } from './Select'
+import { scriptFor } from '../ai/presets'
 import { sample } from '../ai/sample'
 import { ArrowUpRight, BookOpen, CodeXml, Play, Save, RotateCcw, Sparkles, X } from 'lucide-react'
 import { PromptDialog } from './PromptDialog'
@@ -13,6 +14,7 @@ import { ScriptTest, useScriptTest } from './ScriptTest'
 export default function Editor({
   config,
   drafts,
+  initialSource,
   playerSelect,
   save,
   close,
@@ -20,6 +22,7 @@ export default function Editor({
 }: {
   config: Config
   drafts: Map<string, string>
+  initialSource: Controller
   playerSelect: ReactNode
   save: (v: string) => void
   close: () => void
@@ -29,8 +32,8 @@ export default function Editor({
   const { trial, setTrial } = useScriptTest(config, p)
   const running = trial && !trial.result
   const [promptOpen, showPrompt] = useState(false)
-  const [source, setSource] = useState<'custom' | 'sample'>('custom')
-  const original = source === 'sample' ? sample : slot.code
+  const [source, setSource] = useState<Controller | 'sample'>(initialSource)
+  const original = source === 'sample' ? sample : scriptFor({ ...slot, controller: source })
   const draftKey = p + ':' + source
   const ref = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null)
@@ -98,10 +101,7 @@ export default function Editor({
       <div className="script-source">
         <Select
           label="脚本来源"
-          items={[
-            ['custom', '自编 AI'],
-            ['sample', '入门示例'],
-          ]}
+          items={[...Object.entries(controllers), ['sample', '入门示例']]}
           value={source}
           change={(v) => {
             setTrial(undefined)

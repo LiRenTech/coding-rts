@@ -395,6 +395,16 @@ try {
   ])
   await page.getByRole('option', { name: '强力 AI' }).click()
   assert.equal(await field('P1 控制方式').innerText(), '强力 AI')
+  await title('编辑 P1 的强力 AI 脚本')
+  const source = field('脚本来源')
+  assert.equal(await source.innerText(), '强力 AI')
+  const script = page.locator('.cm-content')
+  assert.match(await script.innerText(), /assessDefense: true/)
+  await choose('脚本来源', '简单 AI')
+  assert.match(await script.innerText(), /const interval = 3/)
+  await choose('脚本来源', '中等 AI')
+  assert.match(await script.innerText(), /assessDefense: false/)
+  await page.getByRole('dialog').getByTitle('关闭').click()
   await choose('P1 控制方式', '自编 AI')
   await page.waitForSelector('.cm-content')
   const player = field('脚本玩家')
@@ -406,8 +416,8 @@ try {
   await page.getByRole('dialog').getByTitle('关闭').click()
   await click('编写 AI 脚本')
   await page.waitForSelector('.cm-content')
+  assert.equal(await source.innerText(), '强力 AI')
   await snap('editor')
-  const script = page.locator('.cm-content')
   // The standalone manual must work on the Pages subpath without losing the open draft.
   await page
     .context()
@@ -518,8 +528,16 @@ try {
     mineCode,
   )
   await click('编写 AI 脚本')
-  await choose('脚本来源', '入门示例')
+  await choose('脚本来源', '强力 AI')
+  // Postpone the strong opening's first mine so the first two factory runs finish by 10s.
+  await script.click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.insertText('\nplan.mineTimes = [80] // edited opening')
+  await choose('脚本来源', '简单 AI')
+  await choose('脚本来源', '强力 AI')
   await click('保存并使用')
+  assert.equal(await field('P1 控制方式').innerText(), '自编 AI')
+  assert.equal(await field('P2 控制方式').innerText(), '中等 AI')
   const manualCount = (await completed()).length
   await click('开始观战')
   await click('8×')
@@ -531,6 +549,12 @@ try {
     window.simulation.entities.some((e) => e.p !== 0 && window.simulation.goals[e.id]),
   )
   await title('暂停')
+  assert.equal(
+    await page.evaluate(
+      () => window.simulation.entities.filter((e) => e.p === 0 && e.kind === 'mine').length,
+    ),
+    1,
+  )
   const other = await page.evaluate(() =>
     window.simulation.entities.find((e) => e.p !== 0 && window.simulation.goals[e.id]),
   )

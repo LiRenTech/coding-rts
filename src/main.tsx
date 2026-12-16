@@ -16,7 +16,7 @@ import '@fontsource/rajdhani/latin-700.css'
 import './style.css'
 import { gameAudio } from './audio'
 import { building, type Kind } from './game/catalog'
-import { placement, cell, idx, Tile, TICKS_PER_SECOND, type Order } from './game/model'
+import { placement, cell, idx, Tile, TICKS_PER_SECOND, type Controller, type Order } from './game/model'
 import { Battlefield, type Camera } from './ui/Battlefield'
 import { Setup } from './ui/Setup'
 import { Match } from './ui/Match'
@@ -35,7 +35,7 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [selected, setSelected] = useState<number[]>([]),
     [build, place] = useState<Kind>()
-  const [editor, edit] = useState<number>(),
+  const [editor, edit] = useState<{ p: number; source: Controller }>(),
     [guide, help] = useState(false),
     [leave, confirmLeave] = useState(false)
   const [audio, mute] = useState(true),
@@ -176,7 +176,12 @@ function App() {
         />
         <aside id="sidebar" className={'sidebar ' + (live ? 'match' : 'setup')} inert={!sidebarOpen}>
           {!live ? (
-            <Setup config={config} change={change} edit={edit} start={start} />
+            <Setup
+              config={config}
+              change={change}
+              edit={(p, source) => edit({ p, source })}
+              start={start}
+            />
           ) : (
             <Match
               hasWater={map.tiles.includes(Tile.Water)}

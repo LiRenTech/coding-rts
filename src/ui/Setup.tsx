@@ -37,7 +37,7 @@ export function Setup({
   config: Config
   change: (v: Config) => void
   start: () => void
-  edit: (p: number) => void
+  edit: (p: number, source: Controller) => void
 }) {
   const { slots, watch } = config,
     n = slots.length
@@ -143,16 +143,17 @@ export function Setup({
                     value={s.controller}
                     change={(controller) =>
                       controller === 'custom'
-                        ? edit(i)
+                        ? edit(i, 'custom')
                         : patch(i, { controller: controller as Controller })
                     }
                   >
-                    {s.controller === 'custom' && (
-                      <button className="script-link" onClick={() => edit(i)} title="编辑脚本">
-                        <CodeXml size={16} />
-                        自编
-                      </button>
-                    )}
+                    <button
+                      className="script-link"
+                      onClick={() => edit(i, s.controller)}
+                      title={`编辑 P${i + 1} 的${controllers[s.controller]} 脚本`}
+                    >
+                      <CodeXml size={16} />
+                    </button>
                   </Select>
                 )}
                 <button
@@ -167,7 +168,13 @@ export function Setup({
           })}
           <p className="team-help">点击头像选色，点击队伍分组</p>
         </section>
-        <button className="scripts" onClick={() => edit(watch ? 0 : 1)}>
+        <button
+          className="scripts"
+          onClick={() => {
+            const p = watch ? 0 : 1
+            edit(p, slots[p].controller)
+          }}
+        >
           <CodeXml size={18} />
           编写 AI 脚本
         </button>

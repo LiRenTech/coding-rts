@@ -1,5 +1,5 @@
 import { Engine } from './engine'
-import { runBuiltin } from '../ai/builtin'
+import { scriptFor } from '../ai/presets'
 import { TICKS_PER_SECOND, TICK_MS, type Config, type Order } from './model'
 import { sandbox } from '../ai/sandbox'
 import { testScript } from '../ai/testScript'
@@ -25,17 +25,15 @@ function fail(p: number, err: unknown) {
 function tick() {
   const st = engine.state
   if (st.tick % TICKS_PER_SECOND === 0)
-    engine.config.slots.forEach((slot, p) => {
-      if ((!engine.config.watch && p === 0) || !st.players[p].alive) return
-      if (slot.controller !== 'custom') runBuiltin(engine, p)
-      else {
-        try {
-          bots.get(p)?.step(engine, p)
-        } catch (err) {
-          fail(p, err)
-        }
+    for (let p = 0; p < st.players.length; p++) {
+      const bot = bots.get(p)
+      if (!bot || !st.players[p].alive) continue
+      try {
+        bot.step(engine, p)
+      } catch (err) {
+        fail(p, err)
       }
-    })
+    }
   engine.step()
 }
 function schedule() {
@@ -60,9 +58,9 @@ self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
     const config = data.config
     await Promise.all(
       config.slots.map(async (slot, p) => {
-        if (slot.controller !== 'custom' || (!config.watch && p === 0)) return
+        if (!config.watch && p === 0) return
         try {
-          bots.set(p, await sandbox(slot.code, wasmLocation))
+          bots.set(p, await sandbox(scriptFor(slot), wasmLocation))
         } catch (err) {
           fail(p, err)
         }

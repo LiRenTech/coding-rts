@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runBuiltin } from '../src/ai/builtin'
+import { loadBots } from './bots'
 import { Paths } from '../src/game/pathfinding'
 import { createEntity } from '../src/game/scenario'
 import { Engine } from '../src/game/engine'
@@ -157,14 +157,15 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
   assert.equal(state.players[2].gold, 480)
 })
 
-test('the built-in AI can expand beyond crowded starting terrain', () => {
+test('the built-in AI can expand beyond crowded starting terrain', async (t) => {
   const e = game(2)
   e.config.slots[0].controller = 'strong'
   const home = e.map.starts[0]
   for (let i = 0; i < e.map.tiles.length; i++) {
     if (distance(cell(i), home) < 20) e.map.tiles[i] = Tile.Rock
   }
-  runBuiltin(e, 0)
+  const step = await loadBots(t, e)
+  step(0)
   assert.ok(e.state.entities.some((u) => u.kind === 'mine' && u.p === 0 && distance(u, home) >= 20))
 })
 
@@ -262,10 +263,11 @@ for (const [players, teams] of [
   [4, 2],
   [8, 3],
 ])
-  test('AI match ' + players + ' players / ' + teams + ' teams', () => {
+  test('AI match ' + players + ' players / ' + teams + ' teams', async (t) => {
     const e = game(players, 427681, teams)
+    const step = await loadBots(t, e)
     for (let i = 0; i < 6000 && e.state.winner === null; i++) {
-      if (i % TICKS_PER_SECOND === 0) e.config.slots.forEach((_, p) => runBuiltin(e, p))
+      if (i % TICKS_PER_SECOND === 0) e.config.slots.forEach((_, p) => step(p))
       e.step()
       if (i % TICKS_PER_SECOND === 0)
         for (const u of e.state.entities)
