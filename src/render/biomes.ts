@@ -1,0 +1,67 @@
+import { clamp } from '../game/model'
+import { noise, stream } from '../game/random'
+
+// Each row runs from cool to hot. Increasing rainfall replaces bare ground
+// with steppe, grass, then evergreen forest. Store the shaded colours in the
+// same byte order as ImageData so painting a pixel is a single table lookup.
+const gradient = [
+  [0x99969e, 0xe2ab5c],
+  [0xada795, 0xdcbc68],
+  [0x87ad65, 0x9bbb56],
+  [0x5b9d64, 0x70ae4e],
+  [0x387a67, 0x45834a],
+]
+const palette = new Uint32Array(64 * 32 * 8)
+for (let wet = 0; wet < 64; wet++) {
+  const t = (wet * (gradient.length - 1)) / 63
+  const k = Math.min(Math.floor(t), gradient.length - 2)
+  for (let heat = 0; heat < 32; heat++) {
+    const channel = (shift: number) => {
+      const row = (i: number) => {
+        const a = (gradient[i][0] >> shift) & 255,
+          b = (gradient[i][1] >> shift) & 255
+        return a + (b - a) * (heat / 31)
+      }
+      return row(k) + (row(k + 1) - row(k)) * (t - k)
+    }
+    const red = channel(16),
+      green = channel(8),
+      blue = channel(0)
+    for (let shade = 0; shade < 8; shade++) {
+      const light = (shade - 4) * 7
+      palette[(wet * 32 + heat) * 8 + shade] =
+        0xff000000 |
+        (Math.round(blue + light) << 16) |
+        (Math.round(green + light) << 8) |
+        Math.round(red + light)
+    }
+  }
+}
+
+// Sample in world coordinates at both zoom levels. Groves use the same
+// moisture field as the soil, including the damp strip alongside water.
+export function climate(seed: number) {
+  const r = stream(seed, 5),
+    n = noise(seed + 583)
+  const rainfall = 0.5 + (r() - 0.5) * 0.52,
+    temperature = 0.5 + (r() - 0.5) * 0.9
+  const size = 34 + r() * 46
+  function moisture(x: number, y: number, bank: number) {
+    return (
+      rainfall +
+      0.55 * n(x / size, y / size) +
+      0.22 * n(x / 19 + 50, y / 19) +
+      0.16 * Math.max(0, 1 - bank / 75)
+    )
+  }
+  function heat(x: number, y: number) {
+    return temperature + 0.75 * n(x / 57 + 92, y / 49)
+  }
+  return { moisture, heat }
+}
+
+export function soil(moisture: number, temperature: number, shade: number) {
+  const wet = clamp(Math.round(moisture * 63), 0, 63)
+  const heat = clamp(Math.round(temperature * 31), 0, 31)
+  return palette[(wet * 32 + heat) * 8 + shade]
+}

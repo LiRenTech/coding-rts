@@ -1,5 +1,5 @@
 import { Sprite, Texture, Container } from 'pixi.js'
-import { rng } from '../game/map'
+import { rng } from '../game/random'
 import { Tile, W, H, type Terrain } from '../game/model'
 import { canvas, S, rect } from './ground'
 import type { Viewport } from './camera'

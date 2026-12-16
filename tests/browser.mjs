@@ -250,8 +250,8 @@ try {
   await page.mouse.click(...coords(0, 0))
   await page.getByText('距离其他建筑太近', { exact: true }).waitFor()
   assert.deepEqual(await completed(), [], 'initial assets, queueing and rejected orders stay silent')
-  // On this seed the tile 18 columns east is open ground, beyond the old HQ radius.
-  await page.mouse.click(...coords(18, -5))
+  // On this seed the tile 18 columns east and 5 rows south is open ground, beyond the old HQ radius.
+  await page.mouse.click(...coords(18, 5))
   await page.waitForFunction(() => !document.querySelector('.placing'))
   await checkGrid(false)
   await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
@@ -269,11 +269,11 @@ try {
         const alpha = hud.getContext('2d').getImageData(Math.floor(u), Math.floor(v), 1, 1).data[3]
         return show ? alpha > 180 : alpha === 0
       },
-      [cx - x, cy - y + 5 * size, visible],
+      [cx - x, cy - y + 7.5 * size, visible],
     )
-  await page.mouse.click(...coords(18, -5))
-  await page.locator('.detail small').filter({ hasText: '范围半径 5 格' }).waitFor()
-  await checkRange(coords(18, -5), 24, true)
+  await page.mouse.click(...coords(18, 5))
+  await page.locator('.detail small').filter({ hasText: '范围半径 7.5 格' }).waitFor()
+  await checkRange(coords(18, 5), 24, true)
   await snap('tower-range')
   await page.mouse.move(...coords(2, 1))
   await page.mouse.wheel(0, -280)
@@ -519,6 +519,14 @@ try {
   await option.tap()
   assert.equal(await touchField.innerText(), 'B 队')
   assert.equal(await touch.getByRole('listbox').count(), 0)
+  await touch.locator('button.seed').tap()
+  await touch.locator('.seed-bar input').fill('20')
+  await touch.getByTitle('应用种子').tap()
+  await touch.getByText('开始对局', { exact: true }).tap()
+  const port = touch.locator('.items button').filter({ hasText: '海军工厂' })
+  await port.waitFor()
+  assert.ok(await port.isDisabled())
+  assert.match(await port.innerText(), /无水域/)
   await touch.close()
   assert.deepEqual(errors, [])
   console.log(

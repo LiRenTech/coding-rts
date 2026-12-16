@@ -35,7 +35,7 @@ export enum Tile {
   Rock,
   Bridge,
 }
-export type Terrain = { tiles: Uint8Array; starts: Point[]; seed: number }
+export type Terrain = { tiles: Uint8Array; starts: Point[]; seed: number; seaLane: number }
 export const idx = (x: number, y: number) => Math.floor(y) * W + Math.floor(x)
 export const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H
 export const cell = (i: number): Point => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5 })

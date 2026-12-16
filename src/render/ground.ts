@@ -1,4 +1,5 @@
-import { noise, rng } from '../game/map'
+import { noise, rng } from '../game/random'
+import { climate, soil } from './biomes'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
 
 export const S = 16
@@ -144,6 +145,37 @@ function peak(c: Ctx, x: number, y: number, r: () => number) {
   }
   c.restore()
 }
+// Drawing thousands of individual pixel polygons stalls the lobby on
+// heavily forested or mountainous maps. Rasterize a small sheet per style.
+function sprites(c: Ctx, scale: number, paint: typeof pine) {
+  const size = 48 * scale,
+    variants = 32
+  const sheet =
+    typeof OffscreenCanvas === 'undefined'
+      ? canvas(size * variants, size)
+      : new OffscreenCanvas(size * variants, size).getContext('2d')!
+  const random = rng(937)
+  sheet.scale(scale, scale)
+  for (let i = 0; i < variants; i++) paint(sheet, i * 48 + 24, 32, random)
+  return (x: number, y: number, r: () => number) => {
+    const sx = Math.floor(r() * variants) * size
+    c.drawImage(sheet.canvas, sx, 0, size, size, x - 24, y - 32, 48, 48)
+  }
+}
+
+function distantPeak(c: Ctx, a: number, b: number, r: () => number) {
+  const h = 12 + Math.round(r() * 12)
+  poly(c, '#42584b', [a - 15, b + 7, a - 2, b - h, a + 3, b - h, a + 15, b + 7])
+  poly(c, '#75837a', [a - 13, b + 4, a, b - h + 1, a + 11, b + 4])
+  poly(c, '#a3ab9c', [a - 11, b + 4, a, b - h, a + 2, b + 3])
+  poly(c, '#e1e3c5', [a - 7, b - h + 9, a, b - h, a + 5, b - h + 7, a, b - h + 5])
+}
+
+function distantPine(c: Ctx, a: number, b: number, r: () => number) {
+  poly(c, '#23573c', [a - 7, b + 6, a, b - 10, a + 8, b + 6])
+  poly(c, r() < 0.45 ? '#398040' : '#4a8942', [a - 6, b + 2, a, b - 10, a + 1, b + 1])
+}
+
 function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolean, last: boolean) {
   c.save()
   c.translate(x, y)
@@ -182,9 +214,7 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
     data = new Uint32Array(pixels.data.buffer)
   const color = (hex: string) =>
     0xff000000 | parseInt(hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2), 16)
-  const turf = ['598e48', '649e4f', '6ba651', '72ad55', '7eb858', '89bf5b', '8bc45b', '96c85f'].map(
-    color,
-  )
+  const { moisture, heat } = climate(map.seed)
   const sea = [
     '81d9d5',
     '4dbfcb',
@@ -199,17 +229,7 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
     '18527d',
     '164b76',
   ].map(color)
-  const beach = [
-    '427847',
-    '76a84e',
-    'b9c660',
-    'e5cc7e',
-    'f4dc90',
-    'c69458',
-    '956644',
-    '644e37',
-    'b4eddb',
-  ].map(color)
+  const beach = ['e5cc7e', 'f4dc90', 'c69458', '956644', '644e37', 'b4eddb'].map(color)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const u = x / pitch - 0.5,
@@ -229,19 +249,20 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
     for (let k = 0; k < mask.length; k++) {
       const i = pass === 0 ? k : mask.length - 1 - k
       const a = i - sign,
-        b = i - w * sign
-      if (
-        (i % w !== 0 && i % w !== w - 1 && mask[i] !== mask[a]) ||
-        (b >= 0 && b < mask.length && mask[i] !== mask[b])
-      )
+        b = i - w * sign,
+        col = i % w
+      // Rivers can reach any boundary. Never sample the opposite bank
+      // through a flat-array row wrap.
+      const beside = sign > 0 ? col > 0 : col < w - 1
+      if ((beside && mask[i] !== mask[a]) || (b >= 0 && b < mask.length && mask[i] !== mask[b]))
         dist[i] = 0
       else
         dist[i] = Math.min(
           dist[i],
-          (dist[a] ?? 999) + 3,
+          beside ? dist[a] + 3 : 1000,
           (dist[b] ?? 999) + 3,
-          (dist[b + 1] ?? 999) + 4,
-          (dist[b - 1] ?? 999) + 4,
+          col < w - 1 ? (dist[b + 1] ?? 999) + 4 : 1000,
+          col > 0 ? (dist[b - 1] ?? 999) + 4 : 1000,
         )
     }
   }
@@ -255,16 +276,17 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
       if (mask[i]) {
         const g = clamp(Math.floor(3.85 + a * 2.3 + b * 1.3 + fine * 0.6 + r() * 0.34), 0, 7)
         const bank = d + b * 2 + fine
+        const u = x / pitch,
+          v = y / pitch
+        const wet = moisture(u, v, d) + 0.075 * a + 0.035 * b + 0.02 * fine
         data[i] =
           bank < 0.8
-            ? beach[5]
+            ? beach[2]
             : bank < 3.1
-              ? beach[4]
+              ? beach[1]
               : bank < 4.4
-                ? beach[3]
-                : bank < 5.8
-                  ? beach[2]
-                  : turf[g]
+                ? beach[0]
+                : soil(wet, heat(u, v), g)
       } else {
         const depth = d + b * 1.7 + fine
         // Keep the shallow surf bright; broad, uneven depth bands separate the
@@ -287,14 +309,14 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
                         : 7 + clamp(Math.floor((depth - 46) / 32 + a * 0.8 + b * 0.25), 0, 4)
         data[i] = compact
           ? depth < 1.7
-            ? beach[8]
+            ? beach[5]
             : sea[q]
           : mask[i - 2 * w]
-            ? beach[6]
+            ? beach[3]
             : mask[i - 3 * w]
-              ? beach[7]
+              ? beach[4]
               : mask[i - 4 * w] || depth < 0.35
-                ? beach[8]
+                ? beach[5]
                 : sea[q]
       }
     }
@@ -308,8 +330,24 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
         rect(c, r() < 0.6 ? '#85ded96b' : '#114e7c55', x, y, 2 + r() * 6, 1)
         if (r() < 0.3) rect(c, '#8de7e56b', x + 4, y - 2, 2, 1)
       }
-    } else if (dist[i] > 18) {
+    } else if (dist[i] > 18 * scale) {
       const light = r() < 0.43
+      const u = x / pitch,
+        v = y / pitch
+      // Dither the texture mix as well as the base colour across climate boundaries.
+      if (moisture(u, v, dist[i] / (3 * scale)) < 0.29 + r() * 0.2) {
+        if (r() > 0.48) continue
+        if (heat(u, v) > 0.22 + r() * 0.56) {
+          const len = 2 + r() * 5
+          rect(c, '#a45f3340', x, y, len, 1)
+          rect(c, '#fff2ac5c', x - 1, y - 1, len, 1)
+          if (r() < 0.3) rect(c, '#ffebad48', x + len - 2, y - 2, 4, 1)
+        } else {
+          rect(c, '#5956655a', x, y, 2 + r() * 2, 2)
+          rect(c, '#dcd4ca74', x, y - 1, 2, 1)
+        }
+        continue
+      }
       rect(c, light ? '#c7e77360' : '#3f783c52', x, y, 2 + r() * 2, 1)
       if (r() < 0.45) rect(c, light ? '#cbe7748a' : '#4c853b80', x + 1, y - 1, 1, 1)
       if (r() < 0.026) {
@@ -320,16 +358,8 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
   }
   c.save()
   c.scale(scale, scale)
-  for (let i = 0; i < tiles.length; i++)
-    if (tiles[i] === Tile.Bridge) {
-      const { x, y } = cell(i)
-      const horizontal = tiles[i - 1] === Tile.Bridge || tiles[i + 1] === Tile.Bridge
-      if (compact) {
-        rect(c, '#544937', x * S - 8, y * S - 8, 16, 16)
-        rect(c, '#e6b66b', x * S - 8, y * S - 5, 16, 10)
-        rect(c, '#9d7343', x * S - 5, y * S - 5, 3, 10)
-      } else bridge(c, x * S, y * S, horizontal, !water(i - 1), !water(i + 1))
-    }
+  const mountain = sprites(c, scale, compact ? distantPeak : peak)
+  const tree = sprites(c, scale, compact ? distantPine : pine)
   // Draw small groves and peaks back to front.
   for (let row = 0; row < H; row++)
     for (let col = 0; col < W; col++) {
@@ -338,43 +368,50 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
         x = pos.x * S,
         y = pos.y * S
       if (tiles[i] === Tile.Rock) {
-        if (compact) {
-          const a = x + Math.round(r() * 8 - 4),
-            b = y + Math.round(r() * 6 - 3),
-            h = 12 + Math.round(r() * 12)
-          poly(c, '#42584b', [a - 15, b + 7, a - 2, b - h, a + 3, b - h, a + 15, b + 7])
-          poly(c, '#75837a', [a - 13, b + 4, a, b - h + 1, a + 11, b + 4])
-          poly(c, '#a3ab9c', [a - 11, b + 4, a, b - h, a + 2, b + 3])
-          poly(c, '#e1e3c5', [a - 7, b - h + 9, a, b - h, a + 5, b - h + 7, a, b - h + 5])
-          continue
-        }
-        peak(c, x - 3, y + 3, r)
-        if (r() < 0.38) peak(c, x + 6, y + 9, r)
-      } else if (
-        tiles[i] === Tile.Land &&
-        dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] > 25 * scale &&
-        starts.every((s) => distance(pos, s) > 10.4)
-      ) {
-        const density = n(col * 0.105 + 8, row * 0.105 + 9) + 0.28 * n(col * 0.31, row * 0.31)
-        const count = density > 0.75 ? 3 : density > 0.59 ? 2 : r() < 0.009 ? 1 : 0
-        if (compact) {
-          if (count > 0) {
-            for (let j = 0; j < count; j++) {
-              const a = x + Math.round(r() * 12 - 6),
-                b = y + j * 5 - 6
-              poly(c, '#23573c', [a - 7, b + 6, a, b - 10, a + 8, b + 6])
-              poly(c, r() < 0.45 ? '#398040' : '#4a8942', [a - 6, b + 2, a, b - 10, a + 1, b + 1])
-            }
-          }
-          continue
-        }
-        for (let j = 0; j < count; j++) pine(c, Math.round(x + r() * 16 - 8), y + j * 5 - 3, r)
-        if (!count && r() < 0.032) {
-          rect(c, '#495f3c', x, y, 5, 3)
-          rect(c, '#7f916c', x - 1, y - 1, 5, 3)
-          rect(c, '#bdc397', x, y - 1, 3, 1)
+        mountain(x + Math.round(r() * 8 - 4), y + Math.round(r() * 6), r)
+        if (!compact && r() < 0.32) mountain(x + 6, y + 9, r)
+      } else if (tiles[i] === Tile.Land) {
+        const bank = dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] / (3 * scale)
+        if (bank < 8.4 || starts.some((s) => distance(pos, s) <= 10.4)) continue
+        const wet = moisture(pos.x, pos.y, bank)
+        const density =
+          wet + 0.27 * n(col * 0.105 + 8, row * 0.105 + 9) + 0.1 * n(col * 0.31, row * 0.31)
+        const count = density > 0.98 ? 3 : density > 0.84 ? 2 : density > 0.64 && r() < 0.16 ? 1 : 0
+        for (let j = 0; j < count; j++) tree(Math.round(x + r() * 14 - 7), y + j * 5 - 3, r)
+        if (compact) continue
+        if (!count && r() < (wet < 0.35 ? 0.067 : 0.025)) {
+          rect(c, '#46434988', x, y, 6, 3)
+          rect(c, '#74716b', x - 1, y - 1, 5, 3)
+          rect(c, '#c7bda3', x, y - 1, 3, 1)
         }
       }
     }
+  // Look for a continuous deck or a landing, including across streams only
+  // one cell wide. Draw last to keep crossings visible under tall peaks.
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] !== Tile.Bridge) continue
+    const { x, y } = cell(i)
+    const alignment = (step: number) => {
+      let score = 0
+      for (const sign of [-1, 1])
+        for (let d = 1; d <= 3; d++) {
+          const j = i + sign * step * d
+          if (step === 1 && Math.floor(j / W) !== Math.floor(y)) break
+          if (tiles[j] !== Tile.Bridge) {
+            score += tiles[j] === Tile.Land ? 1 : -3
+            break
+          }
+          score++
+        }
+      return score
+    }
+    const horizontal = alignment(1) >= alignment(W),
+      step = horizontal ? 1 : W
+    if (compact) {
+      rect(c, '#544937', x * S - 8, y * S - 8, 16, 16)
+      if (horizontal) rect(c, '#e6b66b', x * S - 8, y * S - 5, 16, 10)
+      else rect(c, '#e6b66b', x * S - 5, y * S - 8, 10, 16)
+    } else bridge(c, x * S, y * S, horizontal, !water(i - step), !water(i + step))
+  }
   c.restore()
 }

@@ -16,7 +16,7 @@ import '@fontsource/rajdhani/latin-700.css'
 import './style.css'
 import { gameAudio } from './audio'
 import { building, type Kind } from './game/catalog'
-import { placement, cell, idx, TICKS_PER_SECOND, type Order } from './game/model'
+import { placement, cell, idx, Tile, TICKS_PER_SECOND, type Order } from './game/model'
 import { Battlefield, type Camera } from './ui/Battlefield'
 import { Setup } from './ui/Setup'
 import { Match } from './ui/Match'
@@ -179,6 +179,7 @@ function App() {
             <Setup config={config} change={change} edit={edit} start={start} />
           ) : (
             <Match
+              hasWater={map.tiles.includes(Tile.Water)}
               state={state}
               config={config}
               units={units}

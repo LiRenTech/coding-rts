@@ -47,6 +47,7 @@ function summarizePlayers(state: State) {
 }
 
 interface Props {
+  hasWater: boolean
   config: Config
   state: State
   units: Entity[]
@@ -57,7 +58,18 @@ interface Props {
   place: (k?: Kind) => void
   exit: () => void
 }
-export function Match({ config, state, units, select, send, focus, build, place, exit }: Props) {
+export function Match({
+  hasWater,
+  config,
+  state,
+  units,
+  select,
+  send,
+  focus,
+  build,
+  place,
+  exit,
+}: Props) {
   const manual = !config.watch && state.players[0].alive
   const rows = summarizePlayers(state)
   const { army, income } = rows[0]
@@ -72,12 +84,14 @@ export function Match({ config, state, units, select, send, focus, build, place,
     select([base.id])
   }
   function row(kind: Kind) {
+    const dry = kind === 'port' && !hasWater
     const { name, cost, seconds } = defs[kind]
     return (
       <button
         className={'item ' + (build === kind ? 'chosen' : '')}
         key={kind}
-        disabled={gold < cost}
+        disabled={dry || gold < cost}
+        title={dry ? '这张地图没有水域，无法建造海军工厂' : undefined}
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)
           else if (single) send({ type: 'train', id: single.id, kind })
@@ -87,8 +101,14 @@ export function Match({ config, state, units, select, send, focus, build, place,
         <span>
           {name}
           <small>
-            <Coins />
-            {cost}
+            {dry ? (
+              '无水域'
+            ) : (
+              <>
+                <Coins />
+                {cost}
+              </>
+            )}
             {seconds ? ' · ' + seconds + 's' : ''}
           </small>
         </span>

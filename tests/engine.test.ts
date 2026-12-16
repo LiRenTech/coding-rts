@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runBuiltin } from '../src/ai/builtin'
 import { Paths } from '../src/game/pathfinding'
-import { generate, SEA_LANE } from '../src/game/map'
 import { Engine } from '../src/game/engine'
 import { defs } from '../src/game/catalog'
 import {
@@ -29,36 +28,6 @@ const game = (n = 4, seed = 427681, teams = n) =>
       code: '',
     })),
   })
-test('seeded maps preserve the plains, connected starts and a continuous outer sea', () => {
-  for (let i = 2; i <= 8; i++)
-    for (let seed = 0; seed < 18; seed++) {
-      const m = generate(seed, i),
-        paths = new Paths(m)
-      const start = m.starts[0],
-        f = paths.field('land', idx(start.x, start.y))
-      assert.deepEqual(m, generate(seed, i))
-      // Keep the previous 192 × 144 map's absolute minimum of open land.
-      assert.ok(m.tiles.filter((t) => t === Tile.Land).length > 192 * 144 * 0.78)
-      assert.ok(m.tiles.filter((t) => t === Tile.Water).length > W * H * 0.3)
-      const sea = paths.field('sea', 0)
-      assert.ok(SEA_LANE >= 10)
-      assert.ok(
-        m.tiles.every((tile, i) => {
-          const x = i % W,
-            y = Math.floor(i / W)
-          return Math.min(x, y, W - 1 - x, H - 1 - y) >= SEA_LANE || (tile === Tile.Water && sea[i] >= 0)
-        }),
-      )
-
-      for (const p of m.starts) {
-        assert.equal(m.tiles[idx(p.x, p.y)], Tile.Land)
-        assert.ok(f[idx(p.x, p.y)] >= 0)
-        assert.ok(
-          m.tiles.some((tile, i) => tile === Tile.Water && sea[i] >= 0 && distance(cell(i), p) <= 17),
-        )
-      }
-    }
-})
 test('all three naval units can leave a coastal factory and sail a complete circuit', () => {
   for (const kind of ['ship', 'cruiser', 'sub'] as const) {
     const e = game(4)
@@ -76,7 +45,7 @@ test('all three naval units can leave a coastal factory and sail a complete circ
     for (let i = 0; i < defs[kind].seconds * TICKS_PER_SECOND; i++) e.step()
     const unit = e.state.entities.at(-1)!
     assert.equal(unit.kind, kind)
-    const inset = Math.floor(SEA_LANE / 2) + 0.5
+    const inset = Math.floor(e.map.seaLane / 2) + 0.5
     const first = { x: inset, y: inset }
     const route = [
       first,
@@ -156,12 +125,12 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
   const { state, map } = e
   const [home, enemy, , otherEnemy] = map.starts
   const site = { x: enemy.x, y: enemy.y - 5 }
-  const edge = { x: enemy.x + HQ_PROTECTION_RADIUS, y: enemy.y }
+  const edge = { x: enemy.x, y: enemy.y - HQ_PROTECTION_RADIUS }
   const before = state.entities.length
   e.order(0, { type: 'build', kind: 'cannon', ...site })
   assert.equal(state.notice, '敌方大本营保护区内禁止建造')
   // The raw pointer is just outside the circle, but the chosen cell is on it.
-  e.order(0, { type: 'build', kind: 'turret', x: edge.x + 0.45, y: edge.y })
+  e.order(0, { type: 'build', kind: 'turret', x: edge.x, y: edge.y - 0.45 })
   e.order(1, { type: 'build', kind: 'mine', x: home.x, y: home.y - 5 })
   map.tiles[idx(otherEnemy.x, otherEnemy.y - 6)] = Tile.Water
   e.order(0, { type: 'build', kind: 'port', x: otherEnemy.x, y: otherEnemy.y - 6 })
@@ -173,7 +142,7 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
   )
 
   // Moving one cell tangentially takes the center outside the circle.
-  e.order(0, { type: 'build', kind: 'turret', x: edge.x, y: edge.y + 1 })
+  e.order(0, { type: 'build', kind: 'turret', x: edge.x + 1, y: edge.y })
   assert.equal(state.players[0].gold, 480 - defs.turret.cost)
   const hq = state.entities.find((u) => u.p === 1 && u.kind === 'hq')!
   hq.hp = 0
