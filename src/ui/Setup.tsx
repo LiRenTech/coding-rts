@@ -1,5 +1,5 @@
 import { Check, CodeXml, Eye, Gamepad2, Minus, Plus, Play, RotateCcw, Trophy, Users } from 'lucide-react'
-import { colors, styles, teams, type Config, type Slot, type Style } from '../game/model'
+import { colors, controllers, teams, type Config, type Slot, type Controller } from '../game/model'
 import { defaults, newSlot } from './settings'
 import { Select } from './Select'
 import { Soldier } from './Soldier'
@@ -88,13 +88,15 @@ export function Setup({
                 ) : (
                   <Select
                     label={'P' + (i + 1) + ' 控制方式'}
-                    items={Object.entries(styles)}
-                    value={s.style}
-                    change={(style) =>
-                      style === 'custom' ? edit(i) : patch(i, { style: style as Style })
+                    items={Object.entries(controllers)}
+                    value={s.controller}
+                    change={(controller) =>
+                      controller === 'custom'
+                        ? edit(i)
+                        : patch(i, { controller: controller as Controller })
                     }
                   >
-                    {s.style === 'custom' && (
+                    {s.controller === 'custom' && (
                       <button className="script-link" onClick={() => edit(i)} title="编辑脚本">
                         <CodeXml size={16} />
                         自编

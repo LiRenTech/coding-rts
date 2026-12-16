@@ -10,7 +10,7 @@ import { CombatView, flightPose, recoilAt } from '../src/render/combat'
 const config = {
   seed: 20,
   watch: true,
-  slots: [0, 1, 0].map((team) => ({ team, style: 'balanced' as const, code: '' })),
+  slots: [0, 1, 0].map((team) => ({ team, controller: 'medium' as const, code: '' })),
 }
 function unit(id: number, kind: Kind, x: number, y = 10, p = 1) {
   return createEntity(id, p, kind, { x, y })

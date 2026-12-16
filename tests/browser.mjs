@@ -180,6 +180,12 @@ try {
   await page.waitForFunction(() => window.samplesDecoded === 11 && window.samplesPlayed > 0)
   await title('关闭音效')
   const mutedCount = await page.evaluate(() => window.samplesPlayed)
+  await drag('left', coords(-5, -2), coords(5, 4.5))
+  const groups = page.locator('.selection button')
+  assert.equal(await groups.count(), 4)
+  await groups.filter({ hasText: '小坦克' }).click()
+  assert.equal(await groups.count(), 1)
+  assert.match(await groups.innerText(), /×3/)
   await page.mouse.move(...coords(-4, 1.8))
   await page.mouse.down()
   await page.mouse.move(...coords(4, 4.5))
@@ -389,8 +395,15 @@ try {
   assert.equal(await page.getByText('开始观战').isDisabled(), true)
   await choose('P2 阵营', 'B 队')
   await choose('P4 阵营', 'B 队')
-  await choose('P1 控制方式', '空军 AI')
-  assert.equal(await field('P1 控制方式').innerText(), '空军 AI')
+  await field('P1 控制方式').click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), [
+    '简单 AI',
+    '中等 AI',
+    '强力 AI',
+    '自编 AI',
+  ])
+  await page.getByRole('option', { name: '强力 AI' }).click()
+  assert.equal(await field('P1 控制方式').innerText(), '强力 AI')
   await choose('P1 控制方式', '自编 AI')
   await page.waitForSelector('.cm-content')
   const player = field('脚本玩家')
@@ -466,7 +479,7 @@ try {
   assert.equal(await page.locator('.slot').count(), 7)
   await title('增加玩家')
   assert.equal(await last.innerText(), 'H 队')
-  assert.equal(await field('P8 控制方式').innerText(), '空军 AI')
+  assert.equal(await field('P8 控制方式').innerText(), '中等 AI')
   await choose('P8 控制方式', '自编 AI')
   await code.waitFor()
   assert.equal(await code.innerText(), saved)
@@ -478,6 +491,7 @@ try {
   await click('AI 观战')
   await title('减少玩家')
   await title('减少玩家')
+  await choose('P2 控制方式', '简单 AI')
   await click('开始观战')
   await click('8×')
   await page.waitForSelector('.result', { timeout: 45000 })
@@ -528,6 +542,45 @@ try {
   assert.ok(await port.isDisabled())
   assert.match(await port.innerText(), /无水域/)
   await touch.close()
+
+  const batch = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await batch.addInitScript(() => {
+    localStorage.setItem(
+      'coding-rts.settings.v1',
+      JSON.stringify({
+        seed: 427681,
+        watch: false,
+        slots: ['balanced', 'rush', 'heavy', 'custom'].map((style, team) => ({
+          team,
+          style,
+          code: 'function onTick() { return [] }',
+        })),
+      }),
+    )
+  })
+  await batch.goto(page.url())
+  assert.equal(await batch.getByRole('combobox', { name: 'P2 控制方式' }).innerText(), '中等 AI')
+  assert.match(await batch.getByRole('combobox', { name: 'P4 控制方式' }).innerText(), /自编 AI/)
+  await batch.locator('.stage canvas').first().waitFor()
+  await batch.locator('button.seed').click()
+  await batch.locator('.seed-bar input').fill('427681')
+  await batch.getByTitle('应用种子').click()
+  await batch.getByText('开始对局', { exact: true }).click()
+  await batch.getByTitle('暂停', { exact: true }).click()
+  await batch.waitForTimeout(950)
+  await batch.locator('.items button').filter({ hasText: '陆军工厂' }).click()
+  await batch.mouse.click(...coords(18, 5))
+  await batch.waitForFunction(() => !document.querySelector('.placing'))
+  await batch.mouse.move(...coords(-5, -2))
+  await batch.mouse.down()
+  await batch.mouse.move(...coords(20, 7))
+  await batch.mouse.up()
+  await batch.locator('.selection button').filter({ hasText: '陆军工厂' }).click()
+  const tanks = batch.locator('.items button').filter({ hasText: '小坦克' })
+  assert.match(await tanks.innerText(), /×2[\s\S]*180/)
+  await tanks.click()
+  await batch.locator('.items h3').filter({ hasText: '总队列 2 / 30' }).waitFor()
+  await batch.close()
   assert.deepEqual(errors, [])
   console.log(
     'Browser checks passed: seeded map, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, construction, production, alliances, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',

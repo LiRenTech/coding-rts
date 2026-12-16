@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { Config, Slot } from '../game/model'
+import { controllers, type Config, type Slot } from '../game/model'
 import { sample } from '../ai/sample'
 
-const rotation = ['balanced', 'heavy', 'rush', 'air'] as const
 export const newSlot = (p: number): Slot => ({
   team: p,
-  style: rotation[p % rotation.length],
+  controller: 'medium',
   code: sample,
 })
 export const defaults = (): Config => ({ watch: false, seed: 427681, slots: [0, 1, 2, 3].map(newSlot) })
@@ -27,7 +26,14 @@ function load(): Config {
       v.slots.length <= 8 &&
       Number.isInteger(v.seed)
     )
-      return v as Config
+      return {
+        ...v,
+        // Preserve custom scripts when loading settings from the former style selector.
+        slots: v.slots.map(({ controller, style, team, code }: Slot & { style?: string }) => {
+          const selected = controller ?? style
+          return { team, code, controller: Object.hasOwn(controllers, selected) ? selected : 'medium' }
+        }),
+      }
   } catch {
     /* private mode */
   }

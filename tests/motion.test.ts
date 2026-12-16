@@ -6,6 +6,23 @@ import { Engine } from '../src/game/engine'
 import { W, H, distance } from '../src/game/model'
 import { turn, angularDelta, interpolateAngle } from '../src/game/angles'
 
+test('unit selection uses the current screen bounds after panning and zooming', () => {
+  const view = new Viewport()
+  view.resize(640, 320)
+  view.focus({ x: 50, y: 50 }, 2, true)
+  assert.ok(view.contains({ x: 40, y: 45 }))
+  assert.ok(view.contains({ x: 60, y: 55 }))
+  const right = { x: 61, y: 50 }
+  assert.ok(!view.contains(right))
+  assert.ok(!view.contains({ x: 39, y: 50 }))
+  assert.ok(!view.contains({ x: 50, y: 44 }))
+  assert.ok(!view.contains({ x: 50, y: 56 }))
+  view.pan(-64, 0)
+  assert.ok(view.contains(right))
+  view.focus(view.center, 4, true)
+  assert.ok(!view.contains(right))
+})
+
 test('wide overview fits all edges, smooth zoom retains its mouse anchor', () => {
   const v = new Viewport()
   v.resize(1050, 834)
@@ -37,7 +54,7 @@ test('idle tanks track a target without rotating their hull, then turn progressi
   const game = new Engine({
     seed: 427681,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, style: 'balanced', code: '' })),
+    slots: [0, 1].map((team) => ({ team, controller: 'medium', code: '' })),
   })
   const tank = game.state.entities[3],
     other = game.state.entities[9]

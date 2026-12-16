@@ -2,7 +2,7 @@ import { building, defs, structures, type Kind, type Layer } from './catalog'
 
 export const TICKS_PER_SECOND = 10
 export const TICK_MS = 1000 / TICKS_PER_SECOND
-export const QUEUE_LIMIT = 5
+export const QUEUE_LIMIT = 15
 export const CAP = 65
 export const HQ_PROTECTION_RADIUS = 16
 export const W = 224,
@@ -18,15 +18,14 @@ export const colors = [
   '#95d951',
 ]
 export const teams = 'ABCDEFGH'
-export const styles = {
-  balanced: '均衡 AI',
-  rush: '进攻 AI',
-  heavy: '重装 AI',
-  air: '空军 AI',
+export const controllers = {
+  easy: '简单 AI',
+  medium: '中等 AI',
+  strong: '强力 AI',
   custom: '自编 AI',
 }
-export type Style = keyof typeof styles
-export type Slot = { team: number; style: Style; code: string }
+export type Controller = keyof typeof controllers
+export type Slot = { team: number; controller: Controller; code: string }
 export type Config = { seed: number; slots: Slot[]; watch: boolean }
 export type Point = { x: number; y: number }
 export enum Tile {
@@ -110,6 +109,7 @@ export type Snapshot = State & { goals: Partial<Record<number, Goal>> }
 export type Order =
   | { type: 'build'; kind: Kind; x: number; y: number }
   | { type: 'train'; id: number; kind: Kind }
+  | { type: 'train'; ids: number[]; kind: Kind }
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'move' | 'advance'; ids: number[]; x: number; y: number }
   | { type: 'stop'; ids: number[] }

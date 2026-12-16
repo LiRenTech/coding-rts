@@ -104,7 +104,6 @@ nav,
 .funds,
 .score-row > span:first-child,
 .detail,
-.selection,
 .queue,
 .dialog-title,
 footer,
@@ -622,6 +621,7 @@ nav i {
 }
 .scripts:hover,
 .secondary:hover,
+.selection button:hover:not(:disabled),
 .item:hover:not(:disabled) {
   background: #273443;
   border-color: #5c6b7b;
@@ -778,6 +778,46 @@ button.score-row {
   padding: 12px;
   border-radius: 8px;
   gap: 14px;
+}
+.selection h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.selection small,
+.batch-hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: normal;
+}
+.batch-hint {
+  margin: -4px 0 10px;
+}
+.selection > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 6px;
+}
+.selection button {
+  gap: 5px;
+  background: #111923;
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 0.82rem;
+  justify-content: start;
+}
+.selection button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.selection img {
+  width: 26px;
+  image-rendering: pixelated;
+}
+.selection b {
+  margin-left: auto;
+  color: var(--lime);
 }
 .detail > div {
   flex: 1;

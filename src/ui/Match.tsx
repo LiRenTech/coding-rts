@@ -1,18 +1,8 @@
-import {
-  Coins,
-  Focus,
-  Crosshair,
-  Hand,
-  Shield,
-  Users,
-  MousePointer2,
-  Flag,
-  ChevronRight,
-} from 'lucide-react'
+import { Coins, Focus, Crosshair, Hand, Users, MousePointer2, Flag, ChevronRight } from 'lucide-react'
 import { defs, production, building, structures, type Kind } from '../game/catalog'
 import {
   colors,
-  styles,
+  controllers,
   teams,
   CAP,
   TICKS_PER_SECOND,
@@ -33,14 +23,18 @@ function icon(kind: Kind, p = 0) {
 }
 
 function summarizePlayers(state: State) {
-  const rows = state.players.map<{ base?: Entity; army: number[]; income: number }>(() => ({
-    army: [],
-    income: 0,
-  }))
+  const rows = state.players.map<{ base?: Entity; army: number[]; income: number; pending: number }>(
+    () => ({
+      army: [],
+      income: 0,
+      pending: 0,
+    }),
+  )
   for (const e of state.entities) {
     const row = rows[e.p]
     if (e.kind === 'hq') row.base = e
     if (!building(e.kind)) row.army.push(e.id)
+    row.pending += e.queue.length
     row.income += defs[e.kind].income
   }
   return rows
@@ -72,10 +66,21 @@ export function Match({
 }: Props) {
   const manual = !config.watch && state.players[0].alive
   const rows = summarizePlayers(state)
-  const { army, income } = rows[0]
+  const { army, income, pending } = rows[0]
+  const remaining = Math.max(0, CAP - army.length - pending)
   const single = units.length === 1 ? units[0] : undefined
   const range = single && visibleTowerRange(config, single)
-  const factory = single?.p === 0 ? production[single.kind] : undefined
+  const groups = new Map<Kind, Entity[]>()
+  for (const unit of units) {
+    const group = groups.get(unit.kind)
+    if (group) group.push(unit)
+    else groups.set(unit.kind, [unit])
+  }
+  const armySelection = units.filter((e) => e.p === 0 && !building(e.kind))
+  const factory =
+    groups.size === 1 && units.every((e) => e.p === 0) ? production[units[0].kind] : undefined
+  const queued = factory ? units.reduce((sum, e) => sum + e.queue.length, 0) : 0
+  const available = factory ? units.filter((e) => e.queue.length < QUEUE_LIMIT) : []
   const gold = state.players[0].gold
   function focusBase(p: number) {
     const base = rows[p].base
@@ -86,27 +91,31 @@ export function Match({
   function row(kind: Kind) {
     const dry = kind === 'port' && !hasWater
     const { name, cost, seconds } = defs[kind]
+    const batch = !building(kind) && !single
+    const count = batch ? Math.min(available.length, remaining, Math.floor(gold / cost)) : 1
     return (
       <button
         className={'item ' + (build === kind ? 'chosen' : '')}
         key={kind}
-        disabled={dry || gold < cost}
+        disabled={dry || gold < cost || (!building(kind) && (!available.length || !remaining))}
         title={dry ? '这张地图没有水域，无法建造海军工厂' : undefined}
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)
           else if (single) send({ type: 'train', id: single.id, kind })
+          else send({ type: 'train', ids: available.map((e) => e.id), kind })
         }}
       >
         <img src={icon(kind)} alt="" />
         <span>
           {name}
+          {batch && count > 0 && ` ×${count}`}
           <small>
             {dry ? (
               '无水域'
             ) : (
               <>
                 <Coins />
-                {cost}
+                {count ? cost * count : cost}
               </>
             )}
             {seconds ? ' · ' + seconds + 's' : ''}
@@ -155,7 +164,7 @@ export function Match({
                 <button
                   className={'score-row ' + (pl.alive ? '' : 'out')}
                   disabled={!pl.alive}
-                  title={(!config.watch && !p ? '你' : styles[slot.style]) + ' · 定位大本营'}
+                  title={(!config.watch && !p ? '你' : controllers[slot.controller]) + ' · 定位大本营'}
                   onClick={() => focusBase(p)}
                 >
                   <span>
@@ -200,29 +209,52 @@ export function Match({
           </div>
         ) : units.length > 0 ? (
           <div className="selection">
-            <Shield />
-            已选中 {units.length} 个单位
+            <h3>
+              已选中 {units.length} 个{groups.size > 1 && <small>点击类型筛选</small>}
+            </h3>
+            <div>
+              {Array.from(groups, ([kind, members]) => (
+                <button
+                  key={kind}
+                  disabled={groups.size === 1}
+                  onClick={() => select(members.map((e) => e.id))}
+                >
+                  <img src={icon(kind, members[0].p)} alt="" />
+                  {defs[kind].name}
+                  <b>×{members.length}</b>
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
-        {manual && units.some((e) => e.p === 0 && !building(e.kind)) && (
+        {manual && armySelection.length > 0 && (
           <button
             className="secondary stop"
-            onClick={() => send({ type: 'stop', ids: units.map((e) => e.id) })}
+            onClick={() => send({ type: 'stop', ids: armySelection.map((e) => e.id) })}
           >
             <Hand />
             停止移动
           </button>
         )}
-        {manual && factory && single ? (
+        {manual && factory ? (
           <section className="items">
             <h3>
               生产部队{' '}
               <small>
-                队列 {single.queue.length} / {QUEUE_LIMIT}
+                {single ? '队列' : '总队列'} {queued} / {QUEUE_LIMIT * units.length}
               </small>
             </h3>
+            {!single && (
+              <p className="batch-hint">
+                {!available.length
+                  ? '所有工厂队列已满'
+                  : !remaining
+                    ? '已达到单位上限'
+                    : '每座最多加 1 个，按钮显示本次数量和总价'}
+              </p>
+            )}
             <div>{factory.map(row)}</div>
-            {single.queue.length > 0 && (
+            {single && single.queue.length > 0 && (
               <div className="queue">
                 {single.queue.map((k, i) => (
                   <span key={i}>
@@ -244,7 +276,7 @@ export function Match({
           <MousePointer2 size={16} />
           {manual
             ? '左键框选，右键点击移动或攻击。中键或右键拖动平移。'
-            : '左键选择或框选部队，中键或右键拖动平移。滚轮缩放。'}
+            : '左键选择或框选建筑和部队，中键或右键拖动平移。滚轮缩放。'}
         </p>
       </div>
       <div className="side-footer">

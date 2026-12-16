@@ -78,7 +78,8 @@ export function useSimulation(config: Config, suspended: boolean) {
   function send(order: Order) {
     if (watch || !live || finished || failure) return
     if (order.type === 'train') {
-      gameAudio.play('build', { point: state.entities.find((e) => e.id === order.id) })
+      const id = 'id' in order ? order.id : order.ids[0]
+      gameAudio.play('build', { point: state.entities.find((e) => e.id === id) })
     } else if (order.type !== 'build') {
       const point =
         order.type === 'attack'

@@ -48,6 +48,10 @@ export class Viewport {
   screen(p: Point) {
     return { x: p.x * this.size + this.x, y: p.y * this.size + this.y }
   }
+  contains(p: Point) {
+    const { x, y } = this.screen(p)
+    return x >= 0 && x <= this.width && y >= 0 && y <= this.height
+  }
   pan(dx: number, dy: number) {
     this.autoFit = false
     this.anchor = this.follow = undefined

@@ -228,7 +228,6 @@ export function Battlefield(props: Props) {
           .filter(
             (u) =>
               (!manual || u.p === 0) &&
-              !building(u.kind) &&
               (u.x - pos.x) * (u.x - start.x) <= 0 &&
               (u.y - pos.y) * (u.y - start.y) <= 0,
           )
@@ -249,7 +248,11 @@ export function Battlefield(props: Props) {
       hit && lastClick.current.id === hit.id && performance.now() - lastClick.current.at < 350
     lastClick.current = { id: hit?.id ?? -1, at: performance.now() }
     if (hit && double && (!manual || hit.p === 0) && !building(hit.kind))
-      add(state.entities.filter((u) => u.p === hit.p && u.kind === hit.kind).map((u) => u.id))
+      add(
+        state.entities
+          .filter((u) => u.p === hit.p && u.kind === hit.kind && v.view.contains(u))
+          .map((u) => u.id),
+      )
     else add(hit ? [hit.id] : [])
   }
   return (

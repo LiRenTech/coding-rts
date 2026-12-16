@@ -114,17 +114,27 @@ export class Engine {
       return
     }
     if (cmd.type === 'train') {
-      const fac = this.byId(cmd.id)
-      if (!fac || fac.p !== p || !production[fac.kind]?.includes(cmd.kind)) return
-      if (player.gold < defs[cmd.kind].cost) return this.warn(p, '金币不足')
-      if (fac.queue.length >= QUEUE_LIMIT) return this.warn(p, '生产队列已满')
-      if (
-        st.entities.reduce((n, e) => n + (e.p === p ? (building(e.kind) ? e.queue.length : 1) : 0), 0) >=
-        CAP
+      const ids = new Set('id' in cmd ? [cmd.id] : Array.isArray(cmd.ids) ? cmd.ids : [])
+      const factories = st.entities
+        .filter((e) => e.p === p && ids.has(e.id) && production[e.kind]?.includes(cmd.kind))
+        .sort((a, b) => a.queue.length - b.queue.length)
+      if (!factories.length) return
+      const cost = defs[cmd.kind].cost
+      let used = st.entities.reduce(
+        (n, e) => n + (e.p === p ? (building(e.kind) ? e.queue.length : 1) : 0),
+        0,
       )
-        return this.warn(p, '已达到单位上限')
-      player.gold -= defs[cmd.kind].cost
-      fac.queue.push(cmd.kind)
+      for (const fac of factories) {
+        if (fac.queue.length >= QUEUE_LIMIT) {
+          if (fac === factories[0]) this.warn(p, '生产队列已满')
+          break
+        }
+        if (player.gold < cost) return this.warn(p, '金币不足')
+        if (used >= CAP) return this.warn(p, '已达到单位上限')
+        player.gold -= cost
+        fac.queue.push(cmd.kind)
+        used++
+      }
       return
     }
     if (!['move', 'advance', 'attack', 'stop'].includes(cmd.type) || !Array.isArray(cmd.ids)) return

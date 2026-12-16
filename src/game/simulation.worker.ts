@@ -24,7 +24,7 @@ function tick() {
   if (st.tick % TICKS_PER_SECOND === 0)
     engine.config.slots.forEach((slot, p) => {
       if ((!engine.config.watch && p === 0) || !st.players[p].alive) return
-      if (slot.style !== 'custom') runBuiltin(engine, p)
+      if (slot.controller !== 'custom') runBuiltin(engine, p)
       else {
         try {
           bots.get(p)?.step(engine, p)
@@ -53,7 +53,7 @@ self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
     const config = data.config
     await Promise.all(
       config.slots.map(async (slot, p) => {
-        if (slot.style !== 'custom' || (!config.watch && p === 0)) return
+        if (slot.controller !== 'custom' || (!config.watch && p === 0)) return
         try {
           const { sandbox } = await import('../ai/sandbox')
           bots.set(p, await sandbox(slot.code, new URL(wasmUrl, self.location.href).href))

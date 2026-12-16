@@ -57,7 +57,7 @@ export function Guide({ close }: { close: () => void }) {
         <p>摧毁所有其他阵营的大本营。相同阵营互为盟友，资源独立。自己的大本营被摧毁后可以继续观战。</p>
         <h3>指挥部队</h3>
         <p>
-          左键点击选择，拖动框选，Shift 加选。手动参战时你是
+          左键可同时框选建筑和部队，点击侧栏中的类型只保留该类选择。Shift 加选。手动参战时你是
           P1。选中己方部队后，右键点击空地移动，右键点击敌方单位或建筑指定攻击目标。Shift +
           右键边走边打。按 Q 全选部队，Esc 取消选择或建造。触屏可先点选再点目的地。
         </p>
@@ -76,7 +76,7 @@ export function Guide({ close }: { close: () => void }) {
           红色阴影是敌方大本营的禁建区，半径 {HQ_PROTECTION_RADIUS} 格。大本营被摧毁后，该区域解除限制。
         </p>
         <p>
-          海军工厂建在水面，纯陆地地图无法建造。其他建筑建在平地，建筑之间要留出间距。选中己方工厂可生产单位，每座工厂最多排队
+          海军工厂建在水面，纯陆地地图无法建造。其他建筑建在平地，建筑之间要留出间距。选中多座同类工厂后，点击一次可让每座未满的工厂各生产一个单位。金币或人口不足时优先分配给队列较短的工厂。每座工厂最多排队
           {QUEUE_LIMIT} 个。桥面通车，桥下通船，高山禁止通行。草地、森林、沙漠和灰色荒野都属于平地。
           在树林里建造会自动清除占地内的树木。即使建筑被摧毁，本局内树木也不会长回来。
         </p>
@@ -131,7 +131,9 @@ export function ScriptDialog({
           save={(code) => {
             change({
               ...config,
-              slots: config.slots.map((s, i) => (i === editor ? { ...s, style: 'custom', code } : s)),
+              slots: config.slots.map((s, i) =>
+                i === editor ? { ...s, controller: 'custom', code } : s,
+              ),
             })
             closeEditor()
           }}

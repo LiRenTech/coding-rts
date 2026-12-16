@@ -10,7 +10,7 @@ function grove() {
   const game = new Engine({
     seed: 37,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, style: 'balanced', code: '' })),
+    slots: [0, 1].map((team) => ({ team, controller: 'medium', code: '' })),
   })
   // A site straddling two chunk boundaries, away from the starting bases.
   const site = cell(idx(96, 80))

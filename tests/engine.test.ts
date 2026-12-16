@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runBuiltin } from '../src/ai/builtin'
 import { Paths } from '../src/game/pathfinding'
+import { createEntity } from '../src/game/scenario'
 import { Engine } from '../src/game/engine'
 import { defs } from '../src/game/catalog'
 import {
@@ -14,8 +15,9 @@ import {
   canEnter,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  CAP,
   HQ_PROTECTION_RADIUS,
-  type Style,
+  type Controller,
 } from '../src/game/model'
 
 const game = (n = 4, seed = 427681, teams = n) =>
@@ -23,7 +25,7 @@ const game = (n = 4, seed = 427681, teams = n) =>
     seed,
     watch: true,
     slots: Array.from({ length: n }, (_, p) => ({
-      style: (['balanced', 'heavy', 'rush', 'air'] as Style[])[p % 4],
+      controller: (['medium', 'strong', 'easy'] as Controller[])[p % 3],
       team: p % teams,
       code: '',
     })),
@@ -155,14 +157,45 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
 
 test('the built-in AI can expand beyond crowded starting terrain', () => {
   const e = game(2)
-  e.config.slots[0].style = 'air'
+  e.config.slots[0].controller = 'strong'
   const home = e.map.starts[0]
   for (let i = 0; i < e.map.tiles.length; i++) {
     if (distance(cell(i), home) < 20) e.map.tiles[i] = Tile.Rock
   }
   runBuiltin(e, 0)
-  const airfield = e.state.entities.find((u) => u.kind === 'airfield' && u.p === 0)
-  assert.ok(airfield && distance(airfield, home) >= 20)
+  assert.ok(e.state.entities.some((u) => u.kind === 'mine' && u.p === 0 && distance(u, home) >= 20))
+})
+
+test('batch production charges once per eligible factory and respects both capacity limits', () => {
+  const e = game(2)
+  const { entities, players } = e.state
+  const home = e.map.starts[0]
+  const factories = Array.from({ length: 5 }, (_, i) => createEntity(100 + i, 0, 'factory', home))
+  const air = createEntity(105, 0, 'airfield', home)
+  const enemy = createEntity(106, 1, 'factory', home)
+  entities.push(...factories, air, enemy)
+  const ids = [...factories.map((f) => f.id), factories[0].id, air.id, enemy.id]
+  const train = () => e.order(0, { type: 'train', ids, kind: 'tank' })
+  const lengths = () => factories.map((f) => f.queue.length)
+  const cost = defs.tank.cost
+  players[0].gold = 6 * cost
+  train()
+  assert.deepEqual(lengths(), [1, 1, 1, 1, 1])
+  assert.equal(players[0].gold, cost)
+  assert.equal(air.queue.length + enemy.queue.length, 0)
+  assert.equal(QUEUE_LIMIT, 15)
+  factories[0].queue = Array(QUEUE_LIMIT).fill('tank')
+  factories[1].queue.push('heavy')
+  train()
+  assert.deepEqual(lengths(), [15, 2, 2, 1, 1])
+  assert.equal(players[0].gold, 0)
+  players[0].gold = 100 * cost
+  for (let i = 0; i < QUEUE_LIMIT; i++) train()
+  assert.equal(
+    lengths().reduce((a, b) => a + b),
+    CAP - 3,
+  )
+  assert.equal(players[0].gold, (100 - (CAP - 3 - 21)) * cost)
 })
 
 test('factory capacity, costs and completion times agree with the catalog', () => {

@@ -7,7 +7,7 @@ function match(watch: boolean) {
   return new Engine({
     seed: 427681,
     watch,
-    slots: [0, 1, 0].map((team) => ({ team, style: 'balanced', code: '' })),
+    slots: [0, 1, 0].map((team) => ({ team, controller: 'medium', code: '' })),
   })
 }
 
