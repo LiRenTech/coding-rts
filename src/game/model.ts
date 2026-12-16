@@ -96,6 +96,8 @@ export type State = {
   tick: number
   players: Player[]
   entities: Entity[]
+  // Unique construction centres, retained even after a building is destroyed.
+  clearedSites: number[]
   projectiles: Projectile[]
   fx: Effect[]
   winner: number | null

@@ -6,6 +6,7 @@ import { art, spriteScale } from './art'
 import type { Viewport } from './camera'
 import { CELL, fracture, fragmentPose } from './fragments'
 import { canvas, S } from './ground'
+import { billow, dustCloud, stamp } from './smoke'
 
 type Pen = CanvasRenderingContext2D
 type Boom = Extract<Effect, { type: 'boom' }>
@@ -20,20 +21,6 @@ export function destructionTick(fx: Boom) {
     fx.tick +
     (fx.eliminated && building(fx.kind) ? 1 + Math.floor(stream(fx.id, 34)() * cascadeTicks) : 0)
   )
-}
-
-// Pixel clusters with distinct lighting on the burning and cooling faces.
-// Draw at native resolution once, then reuse across all the plumes.
-function stamp(rows: string[], palette: string[]) {
-  const c = canvas(Math.max(...rows.map((row) => row.length)), rows.length)
-  for (const [y, row] of rows.entries()) {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === '.') continue
-      c.fillStyle = palette[Number(row[x])]
-      c.fillRect(x, y, 1, 1)
-    }
-  }
-  return c.canvas
 }
 
 function makeSprites() {
@@ -68,24 +55,6 @@ function makeSprites() {
     ],
     ['#6b2a29', '#b8361a', '#f55b19', '#ff9524', '#ffe25a', '#fffbd5'],
   )
-  const billow = [
-    '........33333........',
-    '......33444443.......',
-    '.....3444433332......',
-    '.....344333322233....',
-    '...333333332223443...',
-    '..34443222222233332..',
-    '.344332221122223332..',
-    '.3333222111222222221.',
-    '.3322221122223311121.',
-    '..222211222333321111.',
-    '.11221112233322211111',
-    '122211111222222211110',
-    '122111111122221111100',
-    '01111110011111111000.',
-    '.00110000011100000...',
-    '...00....00000.......',
-  ]
   return {
     flame,
     light: light.canvas,
@@ -95,7 +64,7 @@ function makeSprites() {
       ['#363440', '#484752', '#565562', '#77717a', '#9e9288'],
     ),
     hot: stamp(billow, ['#832b22', '#be3f22', '#f86a20', '#ffa132', '#ffda56']),
-    dust: stamp(billow, ['#584841', '#796459', '#a6896a', '#c2a481', '#f1d49a']),
+    dust: dustCloud(),
     spray: stamp(billow, ['#3787a6', '#60adbc', '#8cd5d7', '#bdeded', '#eefefd']),
     soot: stamp(
       [

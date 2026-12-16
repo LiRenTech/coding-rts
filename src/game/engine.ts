@@ -104,10 +104,12 @@ export class Engine {
     if (!player?.alive || st.winner !== null || !cmd || typeof cmd !== 'object') return
     if (cmd.type === 'build') {
       if (!inside(cmd.x, cmd.y) || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) return
-      const pos = cell(idx(cmd.x, cmd.y))
+      const site = idx(cmd.x, cmd.y)
+      const pos = cell(site)
       const err = placement(this, p, cmd.kind, pos)
       if (err) return this.warn(p, err)
       player.gold -= defs[cmd.kind].cost
+      if (!st.clearedSites.includes(site)) st.clearedSites.push(site)
       this.effect('construction', this.add(p, cmd.kind, pos))
       return
     }

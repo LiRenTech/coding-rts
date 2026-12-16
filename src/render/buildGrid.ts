@@ -39,11 +39,15 @@ export function drawBuildGrid(c: CanvasRenderingContext2D, view: Viewport) {
   c.restore()
 }
 
-// These are visual bounds only. Round outward for the off-centre starting mine and factory.
+// Every placeable building uses the same three-cell footprint, independent
+// of the minimum on-screen size of a strategic icon.
+export const BUILDING_HALF_SIZE = 1.5
+
+// Round outward for the off-centre starting mine and factory.
 export function buildingBox(view: Viewport, pos: Point, kind?: Kind): Box {
   const hq = kind === 'hq'
   // At extreme zoom-out, also enclose the minimum-size strategic icon.
-  const half = Math.max(hq ? 2.5 : 1.5, (hq ? 9 : 4) / view.size)
+  const half = Math.max(hq ? 2.5 : BUILDING_HALF_SIZE, (hq ? 9 : 4) / view.size)
   const left = Math.floor(pos.x - half),
     top = Math.floor(pos.y - half)
   return {

@@ -4,6 +4,7 @@ import { rotatingTop, interpolateAngle } from '../game/angles'
 import { Viewport } from './camera'
 import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
 import { Waves } from './waves'
+import { Forest } from './forest'
 import { CombatView } from './combat'
 import { DESTRUCTION_TICKS, destructionTick } from './destruction'
 import { drawGoals, positionAt } from './goals'
@@ -66,6 +67,7 @@ export class World {
   private detail?: Texture
   private painter?: Worker
   private waves = new Waves()
+  private forest = new Forest()
   private combat = new CombatView()
   private shadows = new Container()
   private pieces = new Container()
@@ -127,6 +129,7 @@ export class World {
     this.world.addChild(
       this.ground,
       this.closeGround,
+      this.forest,
       this.waves,
       this.shadows,
       this.pieces,
@@ -237,7 +240,7 @@ export class World {
     this.clearGround()
     this.waves.reset(map)
     const ctx = canvas(W * OVERVIEW_PITCH, H * OVERVIEW_PITCH)
-    paintGround(map, ctx, OVERVIEW_PITCH)
+    this.forest.reset(paintGround(map, ctx, OVERVIEW_PITCH, 'collect'))
     this.overview = Texture.from(ctx.canvas)
     this.overview.source.scaleMode = 'linear'
     this.ground.texture = this.overview
@@ -253,7 +256,7 @@ export class World {
     }
     const fallback = () => {
       const ctx = canvas(W * S, H * S)
-      paintGround(map, ctx)
+      paintGround(map, ctx, S, 'skip')
       install(ctx.canvas)
     }
     if (typeof OffscreenCanvas === 'undefined') {
@@ -301,6 +304,7 @@ export class World {
       this.reset(true)
     }
     if (newState) {
+      this.forest.sync(f.state, !f.speed)
       const ids = new Set(f.state.entities.map((e) => e.id))
       const deaths = new Map<number, number>()
       if (!mapChanged && f.live)
@@ -373,6 +377,7 @@ export class World {
     this.closeGround.alpha = this.detail ? detail : 0
     this.closeGround.visible = this.closeGround.alpha > 0
     this.ground.visible = this.closeGround.alpha < 1
+    this.forest.renderTrees(this.view, this.closeGround.alpha)
     this.waves.animate(this.view, this.elapsed, far)
     this.pieces.visible = this.shadows.visible = detail > 0
     this.pieces.alpha = this.shadows.alpha = detail
@@ -446,6 +451,12 @@ export class World {
         if (far && selectedUnit && !box) ring(pos, (pixels * 0.62 + 2) / s, '#f3ffb6')
       }
       if (unit.visible) {
+        if (building(e.kind)) {
+          const alpha = this.forest.reveal(e.id, time)
+          unit.alpha = alpha
+          shadow.alpha = 0.27 * alpha
+          if (top && barrel) top.alpha = barrel.alpha = alpha
+        }
         unit.position.set(pos.x * S, pos.y * S)
         if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
         if (top && barrel) {
@@ -522,9 +533,11 @@ export class World {
       }
     }
     this.app.render()
+    this.forest.drawDust(c, this.view, time)
     this.combat.draw(c, this.view, state, time)
     for (const fx of state.fx) {
       if (fx.type !== 'construction' && fx.type !== 'ready') continue
+      if (fx.type === 'construction' && this.size >= 8 && this.forest.clearing(fx.source)) continue
       const age = state.tick - fx.tick + blend
       c.globalAlpha = clamp(1 - age / 6, 0, 1)
       if (fx.type === 'construction') {
@@ -605,6 +618,7 @@ export class World {
     this.resizeObserver?.disconnect()
     this.clearGround()
     this.waves.release()
+    this.forest.reset([])
     if (this.app.renderer) this.app.destroy(true, { children: true })
     for (const t of this.textures.values()) t.destroy(true)
     this.hud.canvas.remove()

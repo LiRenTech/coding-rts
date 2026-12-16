@@ -147,7 +147,7 @@ function peak(c: Ctx, x: number, y: number, r: () => number) {
 }
 // Drawing thousands of individual pixel polygons stalls the lobby on
 // heavily forested or mountainous maps. Rasterize a small sheet per style.
-function sprites(c: Ctx, scale: number, paint: typeof pine) {
+function sprites(scale: number, paint: typeof pine) {
   const size = 48 * scale,
     variants = 32
   const sheet =
@@ -157,8 +157,8 @@ function sprites(c: Ctx, scale: number, paint: typeof pine) {
   const random = rng(937)
   sheet.scale(scale, scale)
   for (let i = 0; i < variants; i++) paint(sheet, i * 48 + 24, 32, random)
-  return (x: number, y: number, r: () => number) => {
-    const sx = Math.floor(r() * variants) * size
+  return (c: Ctx, x: number, y: number, variant: number) => {
+    const sx = Math.floor(variant * variants) * size
     c.drawImage(sheet.canvas, sx, 0, size, size, x - 24, y - 32, 48, 48)
   }
 }
@@ -198,7 +198,17 @@ function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolea
   c.restore()
 }
 export const OVERVIEW_PITCH = 6
-export function paintGround(map: Terrain, c: Ctx, pitch = S) {
+export type Tree = { x: number; y: number; variant: number }
+export function treeBrush(pitch: number) {
+  return sprites(pitch / S, pitch < S ? distantPine : pine)
+}
+
+export function paintGround(
+  map: Terrain,
+  c: Ctx,
+  pitch = S,
+  forest: 'bake' | 'collect' | 'skip' = 'bake',
+) {
   const w = W * pitch,
     h = H * pitch,
     scale = pitch / S,
@@ -358,8 +368,9 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
   }
   c.save()
   c.scale(scale, scale)
-  const mountain = sprites(c, scale, compact ? distantPeak : peak)
-  const tree = sprites(c, scale, compact ? distantPine : pine)
+  const mountain = sprites(scale, compact ? distantPeak : peak)
+  const tree = forest === 'bake' ? treeBrush(pitch) : undefined
+  const trees: Tree[] = []
   // Draw small groves and peaks back to front.
   for (let row = 0; row < H; row++)
     for (let col = 0; col < W; col++) {
@@ -368,8 +379,8 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
         x = pos.x * S,
         y = pos.y * S
       if (tiles[i] === Tile.Rock) {
-        mountain(x + Math.round(r() * 8 - 4), y + Math.round(r() * 6), r)
-        if (!compact && r() < 0.32) mountain(x + 6, y + 9, r)
+        mountain(c, x + Math.round(r() * 8 - 4), y + Math.round(r() * 6), r())
+        if (!compact && r() < 0.32) mountain(c, x + 6, y + 9, r())
       } else if (tiles[i] === Tile.Land) {
         const bank = dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] / (3 * scale)
         if (bank < 8.4 || starts.some((s) => distance(pos, s) <= 10.4)) continue
@@ -377,7 +388,15 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
         const density =
           wet + 0.27 * n(col * 0.105 + 8, row * 0.105 + 9) + 0.1 * n(col * 0.31, row * 0.31)
         const count = density > 0.98 ? 3 : density > 0.84 ? 2 : density > 0.64 && r() < 0.16 ? 1 : 0
-        for (let j = 0; j < count; j++) tree(Math.round(x + r() * 14 - 7), y + j * 5 - 3, r)
+        // Consume the same random samples in every mode so splitting the
+        // forest out of the terrain can't move later rocks or peaks.
+        for (let j = 0; j < count; j++) {
+          const tx = Math.round(x + r() * 14 - 7),
+            ty = y + j * 5 - 3,
+            variant = r()
+          if (tree) tree(c, tx, ty, variant)
+          else if (forest === 'collect') trees.push({ x: tx, y: ty, variant })
+        }
         if (compact) continue
         if (!count && r() < (wet < 0.35 ? 0.067 : 0.025)) {
           rect(c, '#46434988', x, y, 6, 3)
@@ -414,4 +433,5 @@ export function paintGround(map: Terrain, c: Ctx, pitch = S) {
     } else bridge(c, x * S, y * S, horizontal, !water(i - step), !water(i + step))
   }
   c.restore()
+  return trees
 }
