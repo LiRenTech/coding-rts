@@ -6,6 +6,7 @@ const samples = [
   'toggle',
   'order',
   'build',
+  'buildStart',
   'construction',
   'ready',
   'hit-a',
@@ -112,6 +113,7 @@ class GameAudio {
   private budgets = {
     shot: new BurstBudget(4, 68),
     boom: new BurstBudget(3, 145),
+    buildStart: new BurstBudget(3, 250),
     construction: new BurstBudget(3, 250),
     ready: new BurstBudget(3, 300),
   }
@@ -236,17 +238,17 @@ class GameAudio {
   events(fx: Effect[], player?: number) {
     if (!this.enabled || !fx.length) return
     const now = performance.now()
-    for (const type of ['construction', 'ready', 'shot', 'boom'] as const) {
-      const completion = type === 'construction' || type === 'ready'
+    for (const type of ['buildStart', 'construction', 'ready', 'shot', 'boom'] as const) {
+      const notification = type === 'buildStart' || type === 'construction' || type === 'ready'
       const matching = fx.filter(
         (f) =>
           f.type === type ||
           (type === 'boom' && f.type === 'impact' && profiles[f.projectile.kind].splash > 0),
       )
       if (!matching.length) continue
-      // Keep the player's completion cues audible when the camera is away from base.
+      // Keep the player's build and production cues audible when the camera is away from base.
       // Nearby AI and spectator events share the positional mix and density limits.
-      if (completion && player !== undefined) {
+      if (notification && player !== undefined) {
         const own = matching.filter((f) => f.p === player)
         own.forEach((point, i) =>
           this.play(type, {
@@ -257,7 +259,7 @@ class GameAudio {
         )
       }
       const candidates = matching
-        .filter((f) => !completion || f.p !== player)
+        .filter((f) => !notification || f.p !== player)
         .map((f) => ({ point: f, ...spatialMix(this.view, f) }))
         .filter((s) => s.gain > 0.025)
         .sort((a, b) => b.gain - a.gain)
@@ -274,10 +276,10 @@ class GameAudio {
         if (!chosen.includes(c)) chosen.push(c)
       }
       const level =
-        (completion ? 0.68 : type === 'boom' ? 0.78 : 0.56) /
+        (notification ? 0.68 : type === 'boom' ? 0.78 : 0.56) /
         Math.sqrt(1 + 0.38 * (chosen.length - 1) + 0.1 * this.active.size)
       chosen.forEach(({ point }, i) => {
-        const name = completion
+        const name = notification
           ? type
           : type === 'boom'
             ? this.burst++ % 2
@@ -290,7 +292,7 @@ class GameAudio {
           point,
           ambient: true,
           volume: point.type === 'impact' ? level * 0.58 : level,
-          delay: i * (completion ? 0.042 : 0.018) + Math.random() * 0.014,
+          delay: i * (notification ? 0.042 : 0.018) + Math.random() * 0.014,
         })
       })
     }

@@ -46,7 +46,7 @@ try {
     }
     // Sample lengths after the mixer's release tail, independent of playback rate.
     const completions = new Map([
-      [870, 'construction'],
+      [1160, 'construction'],
       [1000, 'ready'],
     ])
     const createPan = AudioContext.prototype.createStereoPanner
@@ -62,6 +62,7 @@ try {
           start: args[0],
           duration: this.buffer.duration,
           completion: completions.get(Math.round(this.buffer.duration * 1000)),
+          buildStart: Math.round(this.buffer.duration * 1000) === 870,
           rate: this.playbackRate.value,
           pan: window.lastPanner?.pan.value,
         })
@@ -179,7 +180,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.selection').waitFor({ state: 'detached' })
   const coords = (u, v) => [x + width / 2 + u * 24, y + height / 2 + v * 24]
-  await page.waitForFunction(() => window.samplesDecoded === 11 && window.samplesPlayed > 0)
+  await page.waitForFunction(() => window.samplesDecoded === 12 && window.samplesPlayed > 0)
   await title('关闭音效')
   const mutedCount = await page.evaluate(() => window.samplesPlayed)
   await drag('left', coords(-5, -2), coords(5, 4.5))
@@ -258,12 +259,15 @@ try {
   await page.mouse.click(...coords(0, 0))
   await page.getByText('距离其他建筑太近', { exact: true }).waitFor()
   assert.deepEqual(await completed(), [], 'initial assets, queueing and rejected orders stay silent')
+  assert.equal(await page.evaluate(() => window.played.filter((s) => s.buildStart).length), 0)
   // On this seed the tile 18 columns east and 5 rows south is open ground, beyond the old HQ radius.
   await page.mouse.click(...coords(18, 5))
   await page.waitForFunction(() => !document.querySelector('.placing'))
+  await page.waitForFunction(() => window.played.filter((s) => s.buildStart).length === 1)
   await checkGrid(false)
   await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
   await title('单步推进')
+  assert.equal(await page.evaluate(() => window.played.filter((s) => s.buildStart).length), 1)
   await snap('manual')
   assert.deepEqual(await completed(), ['construction'])
   const tower = await page.evaluate(() =>
@@ -648,7 +652,7 @@ try {
   await snap('victory')
   assert.match(await page.locator('.result h2').innerText(), /队获胜/)
   const battle = await page.evaluate(() =>
-    window.played.filter((s) => !s.completion && s.duration > 0.6 && s.duration < 2),
+    window.played.filter((s) => !s.completion && !s.buildStart && s.duration > 0.6 && s.duration < 2),
   )
   assert.ok(battle.length > 2 && battle.some((s) => Math.abs(s.pan) > 0.05))
   assert.ok(new Set(battle.map((s) => s.rate)).size > 1)
