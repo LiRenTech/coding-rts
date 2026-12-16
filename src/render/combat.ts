@@ -1,4 +1,6 @@
 import { profiles } from '../game/projectiles'
+import { building } from '../game/catalog'
+import { Destructions } from './destruction'
 import {
   clamp,
   colors,
@@ -163,11 +165,13 @@ function burst(c: Pen, fx: Effect, size: number, age: number) {
 }
 
 export class CombatView {
+  private destructions = new Destructions()
   private previous = new Map<number, Projectile>()
   private fromTick = 0
   readonly kicks = new Map<number, number>()
   readonly pendingDamage = new Map<number, number>()
   update(previous: State | undefined, next: State) {
+    this.destructions.update(previous?.tick, next.fx)
     this.previous.clear()
     this.fromTick = previous?.tick ?? next.tick
     if (previous) for (const p of previous.projectiles) this.previous.set(p.id, p)
@@ -213,9 +217,12 @@ export class CombatView {
     for (const p of state.projectiles) flight(p, state.tick)
     for (const fx of state.fx) {
       const age = time - fx.tick
+      if (fx.type === 'boom' && building(fx.kind)) continue
       // The worker may batch a complete short flight into a single snapshot.
       if (fx.type === 'impact' && age < 0) flight(fx.projectile, fx.tick)
       if (age < 0 || fx.type === 'construction' || fx.type === 'ready') continue
+      if (fx.type === 'impact' && fx.hits.some((hit) => this.destructions.destroyed(hit.id, fx.tick)))
+        continue
       const { x, y } = view.screen(fx)
       if (!visible(x, y)) continue
       c.save()
@@ -224,5 +231,6 @@ export class CombatView {
       else burst(c, fx, size, age)
       c.restore()
     }
+    this.destructions.draw(c, view, time)
   }
 }

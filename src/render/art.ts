@@ -18,7 +18,8 @@ export function spriteScale(kind: Kind) {
 export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
   const large = building(kind)
   const side = kind === 'cannon' && (part === 'barrel' || part === 'whole') ? 84 : large ? 64 : 36
-  const c = canvas(side, side)
+  // These small, static sprites are read as pixels for portraits and debris.
+  const c = canvas(side, side, { willReadFrequently: true })
   const paint = colors[p]
   const shade = (k: number) =>
     '#' +

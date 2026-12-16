@@ -5,6 +5,7 @@ import { Viewport } from './camera'
 import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
 import { Waves } from './waves'
 import { CombatView } from './combat'
+import { DESTRUCTION_TICKS, destructionTick } from './destruction'
 import { drawGoals, positionAt } from './goals'
 import { art, spriteScale, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
@@ -288,20 +289,22 @@ export class World {
         f.state,
       )
     }
-    if (!f.speed) this.changed = 0
+    if (!f.speed && f.state.winner === null) this.changed = 0
     if (this.frame?.build && !f.build) this.mouse = undefined
     this.frame = f
-    if (mapChanged) {
+    if (mapChanged || !f.live || (previous && f.state.tick < previous.tick)) {
       for (const piece of this.retiring.keys()) destroyPiece(piece)
       this.retiring.clear()
+    }
+    if (mapChanged) {
       this.loadGround(f.map)
       this.reset(true)
     }
     if (newState) {
       const ids = new Set(f.state.entities.map((e) => e.id))
       const deaths = new Map<number, number>()
-      if (!mapChanged && f.live && f.speed)
-        for (const fx of f.state.fx) if (fx.type === 'boom') deaths.set(fx.source, fx.tick)
+      if (!mapChanged && f.live)
+        for (const fx of f.state.fx) if (fx.type === 'boom') deaths.set(fx.source, destructionTick(fx))
       for (const [id, p] of this.tokens)
         if (mapChanged || !ids.has(id)) {
           const death = deaths.get(id)
@@ -390,7 +393,11 @@ export class World {
       c.strokeStyle = color
       c.stroke()
     }
-    const time = this.combat.prepare(state, blend)
+    // Let the last destruction finish behind the results dialog. A normal
+    // pause still freezes every shard at the same point in its flight.
+    const tail = state.winner === null ? 0 : (now - this.changed) / TICK_MS
+    if (state.winner !== null && tail < DESTRUCTION_TICKS) this.redraw = true
+    const time = this.combat.prepare(state, blend) + tail
     for (const [piece, death] of this.retiring) {
       if (time < death && live) continue
       destroyPiece(piece)

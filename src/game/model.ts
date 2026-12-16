@@ -89,7 +89,8 @@ export type Effect = Point & {
 } & (
     | { type: 'shot'; source: number; kind: Attacker; angle: number }
     | { type: 'impact'; projectile: Projectile; hits: Hit[] }
-    | { type: 'boom' | 'construction' | 'ready'; source: number }
+    | { type: 'boom'; source: number; kind: Kind; aim: number; eliminated: boolean }
+    | { type: 'construction' | 'ready'; source: number }
   )
 export type State = {
   tick: number

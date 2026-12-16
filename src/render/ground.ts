@@ -3,11 +3,11 @@ import { climate, soil } from './biomes'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
 
 export const S = 16
-export function canvas(w: number, h: number) {
+export function canvas(w: number, h: number, options?: CanvasRenderingContext2DSettings) {
   const image = document.createElement('canvas')
   image.width = w
   image.height = h
-  const c = image.getContext('2d')!
+  const c = image.getContext('2d', options)!
   c.imageSmoothingEnabled = false
   return c
 }

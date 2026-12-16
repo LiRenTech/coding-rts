@@ -61,7 +61,7 @@ export class Engine {
   private effect(type: 'construction' | 'boom' | 'ready', e: Entity) {
     this.state.fx.push({
       id: ++this.effectId,
-      type,
+      ...(type === 'boom' ? { type, kind: e.kind, aim: e.aim, eliminated: e.hp > 0 } : { type }),
       source: e.id,
       p: e.p,
       tick: this.state.tick,
