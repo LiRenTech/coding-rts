@@ -1,5 +1,6 @@
 import { angularDelta, turn, rotatingTop } from './angles'
 import { Paths, neighbors } from './pathfinding'
+import { advance, armed, launch, profiles, validTarget } from './projectiles'
 import { createEntity, createScenario } from './scenario'
 import { defs, building, production, type Kind } from './catalog'
 import {
@@ -21,7 +22,6 @@ import {
   type Snapshot,
   type Config,
   type Entity,
-  type Effect,
   type Order,
   type Terrain,
 } from './model'
@@ -33,6 +33,7 @@ type Task = {
   next?: Point
   reload: number
   focus?: number
+  sequence?: number
 }
 const point = (e: Point) => ({ x: e.x, y: e.y })
 export class Engine {
@@ -57,14 +58,14 @@ export class Engine {
     this.state.entities.push(e)
     return e
   }
-  private effect(type: Effect['type'], e: Entity, target?: Entity) {
+  private effect(type: 'construction' | 'boom' | 'ready', e: Entity) {
     this.state.fx.push({
       id: ++this.effectId,
       type,
+      source: e.id,
       p: e.p,
       tick: this.state.tick,
       ...point(e),
-      to: target && point(target),
     })
   }
   snapshot(): Snapshot {
@@ -131,13 +132,13 @@ export class Engine {
     units.forEach((e, k) => {
       const task = this.tasks.get(e.id)!
       if (cmd.type === 'stop') {
-        this.tasks.set(e.id, { reload: task.reload })
+        this.tasks.set(e.id, { reload: task.reload, sequence: task.sequence })
         return
       }
       let pos: Point
       if (cmd.type === 'attack') {
         const target = this.byId(cmd.target)
-        if (!target || !this.isEnemy(p, target.p) || !this.validTarget(e, target)) return
+        if (!target || !this.isEnemy(p, target.p) || !validTarget(e.kind, target)) return
         pos = target
       } else {
         if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) || !inside(cmd.x, cmd.y)) return
@@ -149,13 +150,14 @@ export class Engine {
       const dest = this.paths.destination(defs[e.kind].layer, e, pos)
       const target = cmd.type === 'attack' ? cmd.target : undefined
       if (dest !== task.dest || target !== task.target || task.moving !== (cmd.type === 'move'))
-        this.tasks.set(e.id, { dest, target, moving: cmd.type === 'move', reload: task.reload })
+        this.tasks.set(e.id, {
+          dest,
+          target,
+          moving: cmd.type === 'move',
+          reload: task.reload,
+          sequence: task.sequence,
+        })
     })
-  }
-  private validTarget(e: Entity, other: Entity) {
-    const a = defs[e.kind].target,
-      b = defs[other.kind].layer
-    return a === 'all' || (a === 'surface' && b !== 'air') || a === b
   }
   private produce(e: Entity) {
     const kind = e.queue[0]
@@ -219,7 +221,7 @@ export class Engine {
       s = defs[e.kind]
     if (t.reload > 0) t.reload--
     const manual = !this.config.watch && e.p === 0
-    const explicit = t.target ? this.byId(t.target) : undefined
+    const explicit = t.target ? st.entities.find((u) => u.id === t.target && u.hp > 0) : undefined
     if (t.target && !explicit) {
       t.target = undefined
       if (manual) {
@@ -244,7 +246,7 @@ export class Engine {
           u.hp <= 0 ||
           !this.isEnemy(e.p, u.p) ||
           Math.abs(e.x - u.x) > s.range + 1.25 ||
-          !this.validTarget(e, u) ||
+          !validTarget(e.kind, u) ||
           !inRange(u)
         )
           continue
@@ -265,11 +267,24 @@ export class Engine {
     const bearing = Math.atan2(target.y - e.y, target.x - e.x)
     e.aim = turn(e.aim, bearing, rotatingTop(e.kind) ? 0.52 : 0.43)
     if (!rotatingTop(e.kind)) e.angle = e.aim
-    if (t.reload > 0 || Math.abs(angularDelta(e.aim, bearing)) > 0.12) return
-    t.reload = s.cooldown
-    target.hp -= s.damage
-    if (target.hp <= 0) st.players[e.p].kills++
-    this.effect('shot', e, target)
+    if (Math.abs(angularDelta(e.aim, bearing)) > 0.12 || !armed(e.kind)) return
+    const round = t.reload ? s.cooldown - t.reload : 0
+    if (round >= (profiles[e.kind].burst ?? 1)) return
+    if (!t.reload) t.reload = s.cooldown
+    const sequence = t.sequence ?? 0
+    t.sequence = sequence + 1
+    const bullet = launch(++this.effectId, st.tick, e, target, sequence, round)
+    st.projectiles.push(bullet)
+    st.fx.push({
+      ...bullet.start,
+      id: bullet.id,
+      type: 'shot',
+      p: e.p,
+      source: e.id,
+      kind: e.kind,
+      angle: bearing,
+      tick: st.tick,
+    })
   }
   private separate() {
     // Local separation avoids stacking when a squad funnels over a bridge.
@@ -303,13 +318,27 @@ export class Engine {
     if (st.winner !== null) return
     st.tick++
     if (st.tick > this.noticeUntil) st.notice = ''
-    // The worker batches up to four steps at 8×. Keep the first sound in each batch.
-    st.fx = st.fx.filter((f) => st.tick - f.tick < (f.type === 'shot' ? 4 : 6))
+    // Keep completed flight segments until even a batched 8× frame can draw them.
+    st.fx = st.fx.filter((f) => st.tick - f.tick < 6)
+    st.projectiles = st.projectiles.filter((projectile) => {
+      const impact = advance(projectile, st, this.config)
+      if (!impact) return true
+      st.fx.push({
+        ...point(projectile),
+        id: ++this.effectId,
+        type: 'impact',
+        p: projectile.p,
+        tick: st.tick,
+        projectile,
+        hits: impact.hits,
+      })
+      return false
+    })
     for (const e of [...st.entities]) {
       if (e.hp <= 0) continue
       if (st.tick % TICKS_PER_SECOND === 0) st.players[e.p].gold += defs[e.kind].income
       if (e.queue.length) this.produce(e)
-      if (defs[e.kind].damage > 0) this.act(e)
+      if (armed(e.kind)) this.act(e)
     }
     this.separate()
     for (const e of st.entities) if (e.hp <= 0 && e.kind === 'hq') st.players[e.p].alive = false

@@ -23,6 +23,7 @@ export function createScenario(seed: number, playerCount: number) {
   const state: State = {
     tick: 0,
     entities: [],
+    projectiles: [],
     fx: [],
     winner: null,
     notice: '',

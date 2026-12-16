@@ -4,6 +4,7 @@ import { rotatingTop, interpolateAngle } from '../game/angles'
 import { Viewport } from './camera'
 import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
 import { Waves } from './waves'
+import { CombatView } from './combat'
 import { drawGoals, positionAt } from './goals'
 import { art, spriteScale, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
@@ -38,7 +39,22 @@ export type Frame = {
   build?: Kind
   speed: number
 }
-type Piece = { unit: Sprite; shadow: Sprite; top?: Sprite; icon: Sprite; from: Entity; to: Entity }
+type Piece = {
+  unit: Sprite
+  shadow: Sprite
+  top?: Sprite
+  barrel?: Sprite
+  icon: Sprite
+  from: Entity
+  to: Entity
+}
+function destroyPiece(p: Piece) {
+  p.top?.destroy()
+  p.barrel?.destroy()
+  p.icon.destroy()
+  p.unit.destroy()
+  p.shadow.destroy()
+}
 export class World {
   app = new Application()
   world = new Container()
@@ -49,10 +65,12 @@ export class World {
   private detail?: Texture
   private painter?: Worker
   private waves = new Waves()
+  private combat = new CombatView()
   private shadows = new Container()
   private pieces = new Container()
   private symbols = new Container()
   private tokens = new Map<number, Piece>()
+  private retiring = new Map<Piece, number>()
   private textures = new Map<string, Texture>()
   private hud = canvas(1, 1)
   private resizeObserver?: ResizeObserver
@@ -183,10 +201,11 @@ export class World {
     const unit = new Sprite(texture),
       shadow = new Sprite(texture)
     const top = split ? new Sprite(this.texture(e.kind, e.p, 'top')) : undefined
+    const barrel = split ? new Sprite(this.texture(e.kind, e.p, 'barrel')) : undefined
     const icon = new Sprite(this.texture(e.kind, e.p, 'icon'))
     icon.anchor.set(0.5)
     const scale = spriteScale(e.kind)
-    for (const s of [unit, shadow, top])
+    for (const s of [unit, shadow, barrel, top])
       if (s) {
         s.anchor.set(0.5)
         s.scale.set(scale)
@@ -195,9 +214,10 @@ export class World {
     shadow.alpha = building(e.kind) ? 0.27 : 0.38
     this.shadows.addChild(shadow)
     this.pieces.addChild(unit)
+    if (barrel) this.pieces.addChild(barrel)
     if (top) this.pieces.addChild(top)
     this.symbols.addChild(icon)
-    return { unit, shadow, icon, top, from: e, to: e }
+    return { unit, shadow, icon, top, barrel, from: e, to: e }
   }
   private clearGround() {
     this.painter?.terminate()
@@ -258,22 +278,35 @@ export class World {
   }
   update(f: Frame) {
     const mapChanged = f.map !== this.frame?.map
-    const newState = f.state !== this.frame?.state
+    const previous = this.frame?.state
+    const newState = f.state !== previous
+    const newTick = mapChanged || f.state.tick !== previous?.tick || this.frame?.live !== f.live
+    if (newTick) {
+      this.changed = performance.now()
+      this.combat.update(
+        !mapChanged && previous && previous.tick < f.state.tick ? previous : undefined,
+        f.state,
+      )
+    }
+    if (!f.speed) this.changed = 0
     if (this.frame?.build && !f.build) this.mouse = undefined
     this.frame = f
     if (mapChanged) {
+      for (const piece of this.retiring.keys()) destroyPiece(piece)
+      this.retiring.clear()
       this.loadGround(f.map)
       this.reset(true)
     }
     if (newState) {
-      this.changed = performance.now()
       const ids = new Set(f.state.entities.map((e) => e.id))
+      const deaths = new Map<number, number>()
+      if (!mapChanged && f.live && f.speed)
+        for (const fx of f.state.fx) if (fx.type === 'boom') deaths.set(fx.source, fx.tick)
       for (const [id, p] of this.tokens)
         if (mapChanged || !ids.has(id)) {
-          p.top?.destroy()
-          p.icon.destroy()
-          p.unit.destroy()
-          p.shadow.destroy()
+          const death = deaths.get(id)
+          if (death !== undefined) this.retiring.set(p, death)
+          else destroyPiece(p)
           this.tokens.delete(id)
         }
       for (const e of f.state.entities) {
@@ -282,7 +315,7 @@ export class World {
           piece = this.make(e)
           this.tokens.set(e.id, piece)
         }
-        piece.from = piece.to
+        if (newTick) piece.from = piece.to
         piece.to = e
       }
     }
@@ -329,7 +362,8 @@ export class World {
     const waterFrame = Math.floor(this.elapsed * (far ? 12 : 24))
     if (!this.redraw && !this.mark && waterFrame === this.waterFrame) return
     this.waterFrame = waterFrame
-    this.redraw = blend < 1 && !far
+    this.redraw =
+      blend < 1 && (!far || this.frame.state.projectiles.length > 0 || this.frame.state.fx.length > 0)
     // Crossfade only in the short overlap. At either end a single terrain
     // texture and a single set of unit sprites participate in the draw.
     const detail = clamp((this.size - 7.5) / 3, 0, 1)
@@ -356,6 +390,12 @@ export class World {
       c.strokeStyle = color
       c.stroke()
     }
+    const time = this.combat.prepare(state, blend)
+    for (const [piece, death] of this.retiring) {
+      if (time < death && live) continue
+      destroyPiece(piece)
+      this.retiring.delete(piece)
+    }
     const selectedSet = new Set(selected)
     if (live) {
       if (build) {
@@ -369,7 +409,7 @@ export class World {
     }
     for (const e of state.entities) {
       const piece = this.tokens.get(e.id)!
-      const { unit, shadow, top, icon, from } = piece
+      const { unit, shadow, top, barrel, icon, from } = piece
       const pos = positionAt(piece, blend)
       const { x, y } = this.screen(pos),
         color = colors[e.p],
@@ -382,6 +422,7 @@ export class World {
       icon.visible = detail < 1 && visible
       unit.visible = shadow.visible = visible && detail > 0
       if (top) top.visible = unit.visible
+      if (barrel) barrel.visible = unit.visible
       if (!visible) continue
       const selectedUnit = selectedSet.has(e.id)
       const box = selectedUnit && building(e.kind) ? buildingBox(this.view, pos, e.kind) : undefined
@@ -400,14 +441,16 @@ export class World {
       if (unit.visible) {
         unit.position.set(pos.x * S, pos.y * S)
         if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
-        if (top) {
+        if (top && barrel) {
+          const aim = interpolateAngle(from.aim, e.aim, blend)
+          const kick = (this.combat.kicks.get(e.id) ?? 0) * spriteScale(e.kind)
+          barrel.position.set(unit.x - Math.cos(aim) * kick, unit.y - Math.sin(aim) * kick)
+          barrel.rotation = aim + (building(e.kind) ? Math.PI / 2 : 0)
           top.position.copyFrom(unit.position)
           if (e.kind === 'heli') {
             top.rotation = this.elapsed * 13 + e.id
             if (this.frame.speed) this.redraw = true
-          } else
-            top.rotation =
-              interpolateAngle(from.aim, e.aim, blend) + (building(e.kind) ? Math.PI / 2 : 0)
+          } else top.rotation = barrel.rotation
         }
         const off = defs[e.kind].layer === 'air' ? 8 : 3
         shadow.position.set(unit.x + off * 0.64, unit.y + off)
@@ -455,15 +498,16 @@ export class World {
         c.fillStyle = '#fff'
         c.fillText(text, x, by + 1)
       }
-      if (live && (!far || selectedUnit) && (e.hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
+      const hp = e.hp + (this.combat.pendingDamage.get(e.id) ?? 0)
+      if (live && (!far || selectedUnit) && (hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
         const w = clamp(s * (building(e.kind) ? 2.7 : 1.45), 18, 90)
         const y1 = box
           ? box.y - (e.queue.length ? 11 : 8)
           : y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : 1)
         c.fillStyle = '#0e1922'
         c.fillRect(x - w / 2 - 1, y1 - 1, w + 2, 5)
-        c.fillStyle = e.hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
-        c.fillRect(x - w / 2, y1, (w * e.hp) / defs[e.kind].hp, 3)
+        c.fillStyle = hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
+        c.fillRect(x - w / 2, y1, (w * hp) / defs[e.kind].hp, 3)
         if (e.queue.length) {
           c.fillStyle = '#ffed89'
           c.fillRect(x - w / 2, y1 + 4, (w * e.work) / (defs[e.queue[0]].seconds * TICKS_PER_SECOND), 2)
@@ -471,31 +515,16 @@ export class World {
       }
     }
     this.app.render()
+    this.combat.draw(c, this.view, state, time)
     for (const fx of state.fx) {
-      const a = this.screen(fx),
-        age = state.tick - fx.tick + blend
-      if (fx.to) {
-        if (age >= 3) continue
-        const b = this.screen(fx.to)
-        c.globalAlpha = clamp(1 - age / 3, 0, 1)
-        c.beginPath()
-        c.moveTo(a.x, a.y)
-        c.lineTo(b.x, b.y)
-        c.strokeStyle = '#ffdc69'
-        c.lineWidth = 2.2
-        c.stroke()
-        ring(fx.to, 0.12 + age * 0.08, '#fff8ca', 1, '#ffbf43')
-      } else {
-        c.globalAlpha = clamp(1 - age / 6, 0, 1)
-        if (fx.type === 'boom') {
-          ring(fx, 0.42 + age * 0.22, '#ff9c38', 1, '#f4702c')
-          ring(fx, 0.3 + age * 0.12, '#fff8ae', 1, '#ffdb59')
-        } else if (fx.type === 'construction') {
-          const box = buildingBox(this.view, fx)
-          c.fillStyle = colors[fx.p] + '44'
-          c.fillRect(box.x, box.y, box.width, box.height)
-        } else ring(fx, 0.45 + age * 0.12, colors[fx.p])
-      }
+      if (fx.type !== 'construction' && fx.type !== 'ready') continue
+      const age = state.tick - fx.tick + blend
+      c.globalAlpha = clamp(1 - age / 6, 0, 1)
+      if (fx.type === 'construction') {
+        const box = buildingBox(this.view, fx)
+        c.fillStyle = colors[fx.p] + '44'
+        c.fillRect(box.x, box.y, box.width, box.height)
+      } else ring(fx, 0.45 + age * 0.12, colors[fx.p])
       c.globalAlpha = 1
     }
     if (this.mark) {

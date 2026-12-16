@@ -25,10 +25,10 @@ import {
   type Point,
 } from '../game/model'
 import { Soldier } from './Soldier'
-import { art } from '../render/art'
+import { portrait } from '../render/art'
 const images = new Map<string, string>()
 function icon(kind: Kind, p = 0) {
-  if (!images.has(kind + p)) images.set(kind + p, art(kind, p).toDataURL())
+  if (!images.has(kind + p)) images.set(kind + p, portrait(kind, p).toDataURL())
   return images.get(kind + p)
 }
 

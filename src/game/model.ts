@@ -66,17 +66,36 @@ export function visibleTowerRange(config: Config, e: Entity) {
 }
 
 export type Player = { gold: number; alive: boolean; kills: number; error?: string }
-export type Effect = Point & {
+export type Attacker = {
+  [K in Kind]: (typeof defs)[K]['damage'] extends 0 ? never : K
+}[Kind]
+
+export type Projectile = Point & {
   id: number
-  type: 'shot' | 'boom' | 'construction' | 'ready'
-  to?: Point
+  kind: Attacker
   p: number
+  target: number
+  air: boolean
+  damage: number
+  start: Point
+  dest: Point
   tick: number
 }
+export type Hit = { id: number; amount: number }
+export type Effect = Point & {
+  id: number
+  p: number
+  tick: number
+} & (
+    | { type: 'shot'; source: number; kind: Attacker; angle: number }
+    | { type: 'impact'; projectile: Projectile; hits: Hit[] }
+    | { type: 'boom' | 'construction' | 'ready'; source: number }
+  )
 export type State = {
   tick: number
   players: Player[]
   entities: Entity[]
+  projectiles: Projectile[]
   fx: Effect[]
   winner: number | null
   notice: string

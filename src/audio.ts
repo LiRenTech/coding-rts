@@ -1,4 +1,5 @@
 import { clamp, type Effect, type Point } from './game/model'
+import { profiles } from './game/projectiles'
 
 const samples = [
   'start',
@@ -237,7 +238,11 @@ class GameAudio {
     const now = performance.now()
     for (const type of ['construction', 'ready', 'shot', 'boom'] as const) {
       const completion = type === 'construction' || type === 'ready'
-      const matching = fx.filter((f) => f.type === type)
+      const matching = fx.filter(
+        (f) =>
+          f.type === type ||
+          (type === 'boom' && f.type === 'impact' && profiles[f.projectile.kind].splash > 0),
+      )
       if (!matching.length) continue
       // Keep the player's completion cues audible when the camera is away from base.
       // Nearby AI and spectator events share the positional mix and density limits.
@@ -284,7 +289,7 @@ class GameAudio {
         this.play(name, {
           point,
           ambient: true,
-          volume: level,
+          volume: point.type === 'impact' ? level * 0.58 : level,
           delay: i * (completion ? 0.042 : 0.018) + Math.random() * 0.014,
         })
       })

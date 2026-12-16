@@ -1,0 +1,177 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { defs, type Kind } from '../src/game/catalog'
+import { Engine } from '../src/game/engine'
+import { type Attacker, type Projectile, type State } from '../src/game/model'
+import { advance, launch, profiles } from '../src/game/projectiles'
+import { createEntity } from '../src/game/scenario'
+import { CombatView, flightPose, recoilAt } from '../src/render/combat'
+
+const config = {
+  seed: 20,
+  watch: true,
+  slots: [0, 1, 0].map((team) => ({ team, style: 'balanced' as const, code: '' })),
+}
+function unit(id: number, kind: Kind, x: number, y = 10, p = 1) {
+  return createEntity(id, p, kind, { x, y })
+}
+function arena(kind: Attacker, targetKind: Kind = 'mine') {
+  const engine = new Engine(config)
+  const source = unit(4, kind, 10, 10, 0)
+  source.aim = 0
+  const target = unit(10, targetKind, 15.5)
+  engine.state.entities = [source, target]
+  return { engine, source, target }
+}
+function finish(p: Projectile, st: State) {
+  for (let i = 0; i < 30; i++) if (advance(p, st, config)) return
+  assert.fail('projectile did not terminate')
+}
+
+test('all attacking units launch visible projectiles before damage, even at close range', () => {
+  for (const kind of Object.keys(profiles) as Attacker[]) {
+    const type = defs[kind].target
+    const { engine, source, target } = arena(
+      kind,
+      type === 'air' ? 'heli' : type === 'sea' ? 'sub' : 'mine',
+    )
+    target.x = 11
+    engine.step()
+    assert.equal(target.hp, defs[target.kind].hp, kind)
+    const bullet = engine.snapshot().projectiles.find((p) => p.p === source.p)!
+    assert.equal(bullet.kind, kind)
+    assert.equal(bullet.target, target.id)
+    assert.ok(engine.state.fx.some((f) => f.type === 'shot' && f.source === source.id))
+    engine.step()
+    assert.equal(target.hp, defs[target.kind].hp - bullet.damage, kind)
+    assert.ok(!engine.state.projectiles.includes(bullet))
+    assert.ok(engine.state.fx.some((f) => f.type === 'impact' && f.projectile.id === bullet.id))
+  }
+})
+
+test('three distinct rounds share one turret cooldown and its catalog damage', () => {
+  const { engine, target } = arena('turret')
+  target.x = 17
+  const bullets = Array.from({ length: 3 }, () => {
+    engine.step()
+    return engine.state.projectiles.at(-1)!
+  })
+  assert.deepEqual(
+    bullets.map((p) => p.tick),
+    [1, 2, 3],
+  )
+  assert.equal(new Set(bullets.map((p) => p.id)).size, 3)
+  assert.equal(
+    bullets.reduce((sum, p) => sum + p.damage, 0),
+    defs.turret.damage,
+  )
+  engine.step()
+  assert.equal(engine.state.fx.filter((fx) => fx.type === 'shot').length, 3)
+  engine.step()
+  assert.equal(target.hp, defs.mine.hp - defs.turret.damage)
+})
+
+test('a direct round stops at the first enemy along its segment, ignoring allies and other layers', () => {
+  const { engine, source, target } = arena('turret')
+  const ally = unit(20, 'tank', 12.4, 10, 2),
+    air = unit(21, 'heli', 12.45)
+  const first = unit(22, 'tank', 12.95),
+    last = unit(23, 'tank', 13.96)
+  const p = launch(1, 0, source, target, 0, 0)
+  engine.state.entities.push(last, air, ally, first)
+  assert.ok(advance(p, engine.state, config))
+  assert.ok(p.x < first.x)
+  assert.equal(first.hp, defs.tank.hp - p.damage)
+  for (const u of [last, ally, air, target]) assert.equal(u.hp, defs[u.kind].hp)
+})
+
+test('a target can evade a straight round and a missile follows a moving aircraft', () => {
+  for (const kind of ['tank', 'aa'] as const) {
+    const { engine, source, target } = arena(kind, kind === 'aa' ? 'heli' : 'tank')
+    const p = launch(1, 0, source, target, 0, 0)
+    target.y += 3
+    finish(p, engine.state)
+    assert.equal(target.hp, defs[target.kind].hp - (kind === 'aa' ? p.damage : 0))
+    assert.equal(p.dest.y, kind === 'aa' ? target.y : 10)
+  }
+})
+
+test('an arcing shot clears the front line and splashes only eligible enemies at its original landing', () => {
+  const { engine, source, target } = arena('cannon', 'tank')
+  target.x = 21
+  const p = launch(1, 0, source, target, 0, 0)
+  target.y += 4
+  const front = unit(20, 'tank', 15),
+    center = unit(21, 'tank', 21)
+  const near = unit(22, 'tank', 22),
+    far = unit(23, 'tank', 23)
+  const outside = unit(24, 'tank', 23.5),
+    ally = unit(25, 'tank', 21, 10, 2),
+    air = unit(26, 'heli', 21)
+  engine.state.entities.push(front, center, near, far, outside, ally, air)
+  assert.equal(advance(p, engine.state, config), false)
+  assert.equal(center.hp, defs.tank.hp)
+  finish(p, engine.state)
+  assert.equal(center.hp, defs.tank.hp - defs.cannon.damage)
+  assert.ok(center.hp < near.hp && near.hp < far.hp && far.hp < defs.tank.hp)
+  for (const u of [front, target, outside, ally, air]) assert.equal(u.hp, defs[u.kind].hp)
+})
+
+test('destroying the source does not erase its shot and overkill counts only once', () => {
+  const { engine, source, target } = arena('tank')
+  target.hp = 1
+  engine.step()
+  engine.state.projectiles.push({ ...engine.state.projectiles[0], id: 1000 })
+  source.hp = 0
+  engine.step()
+  assert.ok(!engine.state.entities.includes(source))
+  assert.ok(engine.state.entities.includes(target))
+  for (let tick = 0; tick < 6; tick++) engine.step()
+  assert.equal(engine.state.players[0].kills, 1)
+  assert.equal(engine.state.projectiles.length, 0)
+  assert.equal(engine.state.entities.length, 0)
+})
+
+test('lost targets leave a final destination and torpedoes ignore non-naval entities', () => {
+  const { engine, source, target } = arena('sub', 'ship')
+  target.x = 19
+  const p = launch(1, 0, source, target, 0, 0)
+  target.y = 11
+  const mine = unit(27, 'mine', 14)
+  engine.state.entities.push(mine)
+  assert.ok(!advance(p, engine.state, config))
+  target.hp = 0
+  target.y = 16
+  finish(p, engine.state)
+  assert.equal(p.y, 11)
+  assert.equal(p.x, 19)
+  assert.equal(mine.hp, defs.mine.hp)
+})
+
+test('recoil, shell elevation and short flights interpolate on the simulation clock', () => {
+  const { engine, source, target } = arena('cannon')
+  const p = launch(1, 0, source, target, 0, 0)
+  Object.assign(p, p.dest)
+  assert.equal(flightPose(p, undefined, 0).lift, 0)
+  assert.ok(flightPose(p, undefined, 0.5).lift > 0)
+  assert.equal(flightPose(p, undefined, 1).lift, 0)
+  for (const kind of ['turret', 'cannon', 'aa', 'tank', 'heavy', 'ship', 'cruiser', 'heli'] as const) {
+    assert.ok(recoilAt(kind, 0.15) > 0)
+    assert.equal(recoilAt(kind, -1), 0)
+    assert.equal(recoilAt(kind, 5), 0)
+  }
+  const view = new CombatView()
+  const initial = structuredClone(engine.state)
+  for (let i = 0; i < 4; i++) engine.step()
+  view.update(initial, engine.state)
+  assert.equal(view.prepare(engine.state, 0.5), 2)
+  assert.ok(view.kicks.get(source.id)! > 0)
+  const peak = view.kicks.get(source.id)!
+  view.prepare(engine.state, 0.5)
+  assert.equal(view.kicks.get(source.id), peak)
+  assert.equal(view.pendingDamage.get(target.id), defs.cannon.damage)
+  view.prepare(engine.state, 1)
+  assert.equal(view.pendingDamage.size, 0)
+  assert.equal(engine.state.projectiles.length, 0)
+  assert.ok(engine.state.fx.some((f) => f.type === 'impact' && f.projectile.tick === 1))
+})

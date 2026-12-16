@@ -2,7 +2,7 @@ import { building, type Kind } from '../game/catalog'
 import { colors } from '../game/model'
 import { canvas, rect, poly } from './ground'
 
-export type LayerArt = 'whole' | 'body' | 'top'
+export type LayerArt = 'whole' | 'body' | 'barrel' | 'top'
 export function spriteScale(kind: Kind) {
   return kind === 'hq'
     ? 1.23
@@ -17,7 +17,8 @@ export function spriteScale(kind: Kind) {
 
 export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
   const large = building(kind)
-  const c = canvas(large ? 64 : 36, large ? 64 : 36)
+  const side = kind === 'cannon' && (part === 'barrel' || part === 'whole') ? 84 : large ? 64 : 36
+  const c = canvas(side, side)
   const paint = colors[p]
   const shade = (k: number) =>
     '#' +
@@ -47,6 +48,150 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
     b(x + 2, y + 1, w - 4, 1, lite)
     b(x + 1, y + 2, 1, h - 4, lite)
     b(x + 2, y + h - 1, w - 4, 1, '#23313e77')
+  }
+  const body = part === 'body' || part === 'whole'
+  const barrel = part === 'barrel' || part === 'whole'
+  const top = part === 'top' || part === 'whole'
+  if (kind === 'turret' || kind === 'cannon' || kind === 'aa') {
+    c.translate(side / 2, side / 2)
+    if (body) {
+      // Chamfered rotating plinth, broad outriggers on the heavier emplacements.
+      const w = kind === 'turret' ? 15 : kind === 'aa' ? 20 : 19
+      const slab = (y: number, width: number, h: number, color: string) =>
+        shape(
+          color,
+          -width + 6,
+          y - h,
+          width - 6,
+          y - h,
+          width,
+          y - h + 6,
+          width,
+          y + h - 6,
+          width - 6,
+          y + h,
+          6 - width,
+          y + h,
+          -width,
+          y + h - 6,
+          -width,
+          y - h + 6,
+        )
+      slab(7, w, 14, '#17263088')
+      slab(4, w, 15, ink)
+      slab(4, w - 2, 13, dark)
+      slab(0, w, 15, ink)
+      slab(0, w - 2, 13, light)
+      slab(1, w - 2, 12, steel)
+      slab(1, w - 5, 10, dark)
+      for (const side of [-1, 1]) {
+        const x = side * (w - 3)
+        panel(x - 3, -6, 7, 13, mid, dk, hi)
+        b(x - 1, -2, 3, 5, paint)
+        for (const y of [-11, 11]) {
+          b(side * (w - 8) - 1, y - 1, 3, 3, ink)
+          b(side * (w - 8) - 1, y - 1, 2, 1, white)
+        }
+      }
+      for (const x of [-6, -2, 2, 6]) b(x - 1, 15, 2, 2, yellow)
+    }
+    if (kind === 'turret') {
+      if (barrel) {
+        // Slender clustered barrels with two dark retaining bands.
+        b(-5, -25, 11, 24)
+        for (const x of [-4, 0, 4]) {
+          b(x - 1, -26, 3, 21)
+          b(x - 1, -24, 2, 17, steel)
+          b(x - 1, -24, 1, 16, light)
+        }
+        for (const y of [-23, -15]) {
+          b(-6, y, 13, 4)
+          b(-5, y + 1, 11, 2, dark)
+          b(-4, y + 1, 5, 1, steel)
+        }
+      }
+      if (top) {
+        panel(-8, -10, 17, 18, mid, dk, hi)
+        panel(-6, -9, 13, 8, dark, ink, steel)
+        for (const x of [-4, 0, 4]) b(x - 1, -7, 2, 4, ink)
+        panel(-14, -5, 7, 11, paint, dk, hi)
+        b(-12, -2, 3, 5, dark)
+        panel(8, -6, 7, 12, dark, ink, steel)
+        for (let y = -4; y < 6; y += 3) {
+          b(9, y, 6, 2, '#c67c23')
+          b(10, y, 4, 1, yellow)
+        }
+        b(-4, 1, 9, 4)
+        b(-3, 2, 6, 1, '#89faff')
+        b(-5, 6, 11, 1, paint)
+      }
+    } else if (kind === 'cannon') {
+      if (barrel) {
+        b(-6, -38, 13, 38)
+        b(-4, -36, 9, 30, dark)
+        b(-4, -36, 6, 30, steel)
+        b(-3, -36, 2, 30, light)
+        b(-7, -40, 15, 9)
+        b(-5, -39, 11, 6, steel)
+        b(-4, -39, 9, 2, ink)
+        b(-5, -36, 3, 3, light)
+        for (const x of [-7, 5]) b(x, -38, 3, 3, ink)
+        b(-5, -30, 11, 4, ink)
+        b(-4, -29, 9, 2, yellow)
+        panel(-7, -20, 15, 14, steel, dark, light)
+        b(-4, -18, 9, 9, mid)
+        b(-3, -18, 2, 7, paint)
+      }
+      if (top) {
+        shape(ink, -15, -6, -10, -11, 10, -11, 15, -6, 15, 7, 9, 13, -9, 13, -15, 7)
+        panel(-10, -9, 21, 17, paint, dk, hi)
+        for (const x of [-15, 9]) {
+          panel(x, -9, 7, 16, dark, ink, light)
+          b(x + 1, -7, 5, 6, mid)
+          for (const y of [0, 3]) b(x + 2, y, 3, 1, steel)
+        }
+        panel(-6, -6, 13, 9, mid, dk, hi)
+        b(-4, -4, 9, 4, dark)
+        b(-3, -3, 6, 1, '#a9efff')
+        b(-5, 6, 11, 2, white)
+      }
+    } else {
+      if (barrel) {
+        // Two three-wide racks. Pale bodies and coral tips remain visible
+        // in the small build-menu portrait as well as in the battle view.
+        for (const side of [-1, 1]) {
+          const base = side === -1 ? -20 : 2
+          panel(base, -12, 19, 22, dark, ink, steel)
+          for (let j = 0; j < 3; j++) {
+            const x = base + 3 + 6 * j
+            b(x - 2, -17, 5, 24)
+            b(x - 1, -20, 3, 6)
+            b(x, -21, 1, 3)
+            b(x - 1, -16, 3, 19, light)
+            b(x - 1, -14, 2, 12, white)
+            b(x - 1, -17, 3, 4, '#ee5b3d')
+            b(x, -19, 1, 3, '#ff9471')
+            b(x - 1, -5, 3, 3, mid)
+            b(x - 1, 1, 3, 4, steel)
+          }
+          for (const y of [-10, 0]) {
+            b(base, y, 19, 4, ink)
+            b(base + 1, y, 17, 2, mid)
+            b(base + 2, y, 15, 1, hi)
+            for (const x of [base + 3, base + 9, base + 15]) b(x - 1, y + 1, 3, 1, dark)
+          }
+          b(base + 1, 5, 17, 4, paint)
+          b(base + 2, 5, 15, 1, hi)
+        }
+      }
+      if (top) {
+        panel(-3, -9, 7, 20, mid, dk, hi)
+        b(-2, -6, 5, 7, ink)
+        b(-1, -5, 3, 4, '#8ae7ef')
+        b(-1, 4, 3, 4, yellow)
+      }
+    }
+    return c.canvas
   }
   if (large) {
     const factory = kind === 'factory' || kind === 'port' || kind === 'airfield'
@@ -142,61 +287,72 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
       for (const x of [-9, 6]) b(x, -2, 3, 11, '#bc7940')
       b(-7, 8, 14, 3, paint)
       for (const x of [-5, 3]) b(x, 5, 2, 10, light)
-    } else {
-      panel(-12, -10, 24, 20, mid, dk, hi)
-      if (part === 'body') return c.canvas
-      if (part === 'top') c.clearRect(-32, -34, 64, 64)
-      panel(-9, -12, 18, 15, steel, dark, light)
-      for (const x of kind === 'cannon' ? [0] : [-4, 4]) {
-        b(x - 2, -24, 5, 18)
-        b(x - 1, -23, 3, 16, steel)
-        b(x - 1, -23, 1, 16, light)
-        b(x - 2, -23, 5, 4, dark)
-        if (kind === 'aa') b(x - 2, -24, 5, 5, paint)
-      }
-      b(-6, -6, 12, 7, paint)
-      b(-4, -6, 8, 1, hi)
     }
     return c.canvas
   }
   c.translate(18, 18)
-  if (kind === 'tank' || kind === 'heavy') {
-    const s = kind === 'heavy' ? 11 : 9
-    for (const y of [-s, s - 5]) {
-      b(-s, y, 2 * s, 6)
-      b(1 - s, y + 1, 2 * s - 2, 4, dark)
-      for (let i = 2 - s; i < s - 1; i += 4) b(i, y + 1, 2, 3, steel)
+  if (
+    kind === 'tank' ||
+    kind === 'heavy' ||
+    kind === 'ship' ||
+    kind === 'cruiser' ||
+    kind === 'heli' ||
+    kind === 'sub'
+  ) {
+    if (body && (kind === 'tank' || kind === 'heavy')) {
+      const s = kind === 'heavy' ? 11 : 9
+      for (const y of [-s, s - 5]) {
+        b(-s, y, 2 * s, 6)
+        b(1 - s, y + 1, 2 * s - 2, 4, dark)
+        for (let i = 2 - s; i < s - 1; i += 4) b(i, y + 1, 2, 3, steel)
+      }
+      panel(-s, -s + 3, s * 2, s * 2 - 7, mid, dk, hi)
+      b(2 - s, 3 - s, 3, s * 2 - 6, dk)
+      for (let y = 5 - s; y < s - 3; y += 3) b(2 - s, y, 3, 1, dark)
+    } else if (body && kind === 'heli') {
+      b(-15, -2, 18, 5)
+      b(-14, -1, 14, 2, paint)
+      b(-14, -5, 3, 10, dark)
+      panel(-5, -6, 16, 12, paint, dk, hi)
+      b(5, -4, 5, 8, dark)
+      b(7, -3, 2, 5, '#96eff8')
+    } else if (body) {
+      shape(ink, -15, -6, 7, -6, 17, 0, 7, 7, -15, 7)
+      shape(steel, -14, -5, 6, -5, 15, 0, 6, 6, -14, 6)
+      b(-12, -4, 18, 8, mid)
+      b(-13, -4, 2, 8, hi)
     }
-    panel(-s, -s + 3, s * 2, s * 2 - 7, mid, dk, hi)
-    b(2 - s, 3 - s, 3, s * 2 - 6, dk)
-    for (let y = 5 - s; y < s - 3; y += 3) b(2 - s, y, 3, 1, dark)
-    if (part === 'body') return c.canvas
-    if (part === 'top') c.clearRect(-18, -18, 36, 36)
-    for (const y of kind === 'heavy' ? [-3, 1] : [-1]) {
-      b(0, y - 1, 16, 4)
-      b(1, y, 14, 2, light)
-      b(13, y - 1, 4, 4, dark)
+    if (barrel && kind === 'cruiser') {
+      for (const y of [-3, 3]) {
+        b(2, y - 2, 10, 5, ink)
+        b(4, y - 1, 9, 3, white)
+        b(10, y - 1, 3, 3, '#ff6549')
+      }
+    } else if (barrel && kind === 'heli') {
+      b(9, -2, 6, 4)
+      b(10, -1, 5, 1, light)
+    } else if (barrel && kind !== 'sub') {
+      for (const y of kind === 'tank' ? [-1] : [-3, 1]) {
+        b(0, y - 1, 16, 4)
+        b(1, y, 14, 2, light)
+        b(13, y - 1, 4, 4, dark)
+        b(14, y, 2, 1, steel)
+      }
     }
-    panel(-5, -5, 11, 9, paint, dk, hi)
-    b(-3, -3, 4, 4, mid)
-    b(-2, -3, 3, 1, white)
-  } else if (kind === 'heli') {
-    b(-15, -2, 18, 5)
-    b(-14, -1, 14, 2, paint)
-    b(-14, -5, 3, 10, dark)
-    panel(-5, -6, 16, 12, paint, dk, hi)
-    b(5, -4, 5, 8, dark)
-    b(7, -3, 2, 5, '#96eff8')
-    if (part === 'body') return c.canvas
-    if (part === 'top') c.clearRect(-18, -18, 36, 36)
-    for (let i = 0; i < 4; i++) {
-      c.rotate(Math.PI / 2)
-      b(0, -1, 16, 2, '#112933d6')
-      b(6, 1, 8, 1, '#172a374d')
-      b(13, -1, 2, 2, '#ffdd78dc')
+    if (top && kind === 'heli') {
+      for (let i = 0; i < 4; i++) {
+        c.rotate(Math.PI / 2)
+        b(0, -1, 16, 2, '#112933d6')
+        b(6, 1, 8, 1, '#172a374d')
+        b(13, -1, 2, 2, '#ffdd78dc')
+      }
+      b(-2, -2, 4, 4, ink)
+      b(-1, -1, 2, 2, light)
+    } else if (top) {
+      panel(-5, -5, 11, 9, paint, dk, hi)
+      b(-3, -3, 4, 4, mid)
+      b(-2, -3, 3, 1, white)
     }
-    b(-2, -2, 4, 4, ink)
-    b(-1, -1, 2, 2, light)
   } else if (kind === 'bomber' || kind === 'jet') {
     shape(ink, -13, -12, -4, -6, 2, -6, 15, 0, 2, 7, -5, 7, -13, 12, -9, 0)
     shape(steel, -6, -15, 8, -1, 8, 1, -6, 16, -5, 4, -11, 1, -11, -1, -5, -4)
@@ -205,19 +361,17 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole') {
     b(-10, -2, 21, 4, hi)
     b(3, -2, 6, 4, dark)
     if (kind === 'bomber') for (const y of [-8, 7]) b(-8, y, 12, 2, white)
-  } else {
-    shape(ink, -15, -6, 7, -6, 17, 0, 7, 7, -15, 7)
-    shape(steel, -14, -5, 6, -5, 15, 0, 6, 6, -14, 6)
-    b(-12, -4, 18, 8, mid)
-    b(-13, -4, 2, 8, hi)
-    if (part === 'body') return c.canvas
-    if (part === 'top') c.clearRect(-18, -18, 36, 36)
-    panel(-5, -4, 10, 7, paint, dk, hi)
-    if (kind !== 'sub') {
-      b(4, -1, 10, 3, dark)
-      b(5, -1, 8, 1, white)
-    }
   }
+  return c.canvas
+}
+
+// The menu doesn't need the transparent margin used for turret rotation.
+export function portrait(kind: Kind, p: number) {
+  const image = art(kind, p)
+  if (kind !== 'turret' && kind !== 'cannon' && kind !== 'aa') return image
+  const size = kind === 'cannon' ? 64 : kind === 'aa' ? 46 : 50
+  const c = canvas(size, size)
+  c.drawImage(image, (size - image.width) / 2, kind === 'cannon' ? -1 : kind === 'aa' ? -9 : -5)
   return c.canvas
 }
 
@@ -275,9 +429,18 @@ export function strategicIcon(k: Kind, p: number) {
       shape([-12, -8, 12, -8, 12, 8, -12, 8])
       if (k === 'heavy') rect(c, ink, -6, -3, 12, 6)
       break
-    default:
-      shape([0, -13, 13, 0, 0, 13, -13, 0])
-      rect(c, ink, -4, -4, 8, 8)
+    case 'turret':
+      shape([-12, -4, -5, -12, 5, -12, 12, -4, 12, 6, 5, 12, -5, 12, -12, 6])
+      for (const x of [-7, -2, 3]) rect(c, ink, x, -6, 4, 12)
+      break
+    case 'cannon':
+      shape([-12, 1, -5, 1, -5, -13, 5, -13, 5, 1, 12, 1, 12, 11, -12, 11])
+      rect(c, ink, -7, 4, 14, 4)
+      break
+    case 'aa':
+      shape([-13, -3, -7, -13, 0, -3, 7, -13, 13, -3, 13, 11, -13, 11])
+      rect(c, ink, -2, -4, 4, 11)
+      rect(c, ink, -10, 3, 20, 4)
   }
   return c.canvas
 }
