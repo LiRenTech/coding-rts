@@ -7,6 +7,15 @@ function startingPoints(tiles: Uint8Array, count: number, seed: number, margin: 
   const r = stream(seed, 6)
   const rotation = -Math.PI * 0.75 + (r() - 0.5) * 0.5
   const anchors = Array.from({ length: count }, (_, k) => {
+    // On crowded maps spread bases along the perimeter to preserve building space.
+    if (count > 8) {
+      const top = Math.ceil((count - 2) / 2),
+        bottom = count - 2 - top
+      if (k < top) return { x: 30 + ((W - 60) * k) / (top - 1), y: 30 }
+      if (k === top) return { x: W - 30, y: H / 2 }
+      if (k === count - 1) return { x: 30, y: H / 2 }
+      return { x: W - 30 - ((W - 60) * (k - top - 1)) / (bottom - 1), y: H - 30 }
+    }
     const angle = rotation + (k * Math.PI * 2) / count
     const u = Math.cos(angle),
       v = Math.sin(angle)
@@ -38,7 +47,7 @@ function startingPoints(tiles: Uint8Array, count: number, seed: number, margin: 
     return site
   })
   // Keep the first two opponents on opposite sides, including in team games.
-  const opposite = Math.floor(count / 2)
+  const opposite = count > 8 ? Math.ceil(count / 2) : Math.floor(count / 2)
   ;[starts[1], starts[opposite]] = [starts[opposite], starts[1]]
   return starts
 }

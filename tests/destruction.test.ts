@@ -52,7 +52,7 @@ test('an HQ hit ends play immediately while eliminated buildings fall in a visua
   const game = new Engine({
     seed: 20,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, controller: 'medium', code: '' })),
+    slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'medium', code: '' })),
   })
   const hq = game.state.entities.find((e) => e.kind === 'hq' && e.p === 1)!
   hq.hp = 0

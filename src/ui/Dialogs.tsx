@@ -3,6 +3,7 @@ import { BookOpen, X, Trophy, RotateCcw } from 'lucide-react'
 import { defs } from '../game/catalog'
 import {
   teams,
+  playerName,
   HQ_PROTECTION_RADIUS,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
@@ -13,7 +14,7 @@ import { Select } from './Select'
 
 const Editor = lazy(() => import('./Editor'))
 
-function Modal({
+export function Modal({
   children,
   close,
   large,
@@ -115,7 +116,7 @@ export function ScriptDialog({
   const closeEditor = () => edit(undefined)
   const items: [string, string][] = []
   config.slots.forEach(({ team }, i) => {
-    if (config.watch || i !== 0) items.push([String(i), 'P' + (i + 1) + ' · ' + teams[team] + ' 队'])
+    if (config.watch || i !== 0) items.push([String(i), playerName(config.slots[i], i) + ' · ' + teams[team] + ' 队'])
   })
   return (
     <Modal close={closeEditor} large>
@@ -125,7 +126,7 @@ export function ScriptDialog({
       <Suspense fallback={<article>正在加载编辑器…</article>}>
         <Editor
           key={editor}
-          p={editor}
+          name={playerName(config.slots[editor], editor)}
           value={config.slots[editor].code}
           close={closeEditor}
           save={(code) => {

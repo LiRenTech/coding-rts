@@ -1,6 +1,6 @@
 import { rotatingTop } from '../game/angles'
 import { building } from '../game/catalog'
-import { clamp, TICKS_PER_SECOND, type Effect } from '../game/model'
+import { clamp, TICKS_PER_SECOND, type Slot, type Effect } from '../game/model'
 import { stream } from '../game/random'
 import { art, spriteScale } from './art'
 import type { Viewport } from './camera'
@@ -86,20 +86,20 @@ function makeSprites() {
 }
 let shared: ReturnType<typeof makeSprites> | undefined
 
-function shatter(fx: Boom) {
+function shatter(fx: Boom, color: number) {
   let image: HTMLCanvasElement
   if (rotatingTop(fx.kind)) {
-    const barrel = art(fx.kind, fx.p, 'barrel')
+    const barrel = art(fx.kind, color, 'barrel')
     const side = barrel.width
     const c = canvas(side, side, { willReadFrequently: true })
     c.translate(side / 2, side / 2)
     const center = (layer: HTMLCanvasElement) => c.drawImage(layer, -layer.width / 2, -layer.height / 2)
-    center(art(fx.kind, fx.p, 'body'))
+    center(art(fx.kind, color, 'body'))
     c.rotate(fx.aim + Math.PI / 2)
     center(barrel)
-    center(art(fx.kind, fx.p, 'top'))
+    center(art(fx.kind, color, 'top'))
     image = c.canvas
-  } else image = art(fx.kind, fx.p)
+  } else image = art(fx.kind, color)
   const pixels = image.getContext('2d')!.getImageData(0, 0, image.width, image.height)
   const { width, atlas, pieces } = fracture(pixels.data, image.width, fx.id)
   const c = canvas(width, width)
@@ -271,7 +271,7 @@ export class Destructions {
   destroyed(id: number, tick: number) {
     return this.active.get(id)?.fx.tick === tick
   }
-  draw(c: Pen, view: Viewport, time: number) {
+  draw(c: Pen, view: Viewport, time: number, slots: Slot[] = []) {
     if (view.size < 5.5) return
     let budget = MAX_DETAILED
     for (const blast of this.active.values()) {
@@ -286,7 +286,7 @@ export class Destructions {
       const detailed = view.size >= 10 && !blast.simplified
       if (detailed) budget--
       if (!detailed && age >= 0.8) continue
-      if (detailed && age < 1.82) blast.shards ??= shatter(fx)
+      if (detailed && age < 1.82) blast.shards ??= shatter(fx, slots[fx.p]?.color ?? fx.p)
       c.save()
       c.imageSmoothingEnabled = false
       c.translate(x, y)

@@ -16,8 +16,25 @@ export const colors = [
   '#f88ac2',
   '#ff8d4d',
   '#95d951',
+  '#44e6ff',
+  '#ffe76a',
+  '#eff4ff',
+  '#e760ee',
+  // Fixed rows of twelve swatches. Saved settings refer to their positions.
+  ...[
+    'ffbaba ffd1a8 fff0a6 dcfba5 aff6b8 a1f5da a2f0ff a8d6ff b9baff d4afff f6baff ffafd1',
+    'ff8989 ffad72 ffe571 c7f66e 7fee92 71f5c8 74eaff 7ebfff 989dff ba85ff e888ff ff82b0',
+    'ff5353 ff8b37 ffd733 b1ed36 50e86a 34e9af 38dfff 429eff 7782ff a861ff e450ff ff5197',
+    'f63542 f76b20 f4bf18 8cde18 20cb49 00ce92 00cde7 1886ee 606dfa 953cf4 d92ddf f62d74',
+    'ed7465 ef9e64 ebbf64 c2d65e 7fd863 53d5a2 53c9cc 68a6ed 9091ea b375ed e07dd6 e77496',
+    'dc5946 dd8043 d49c35 a1b642 57b843 34ae7c 36b1bb 468fdc 797ed7 a259d7 c756bd dc507e',
+    'e7a49c e9ba94 e1cb92 c2d594 9ad193 8bd2b6 8dcdd4 96bce2 aaafe1 bca2dd dba3d4 e4a1b9',
+    'ffffff e1e9f1 c3cedb a3b4c7 879bb5 f8e8d5 e0c9aa c6ab8a b69376 e4dce8 c9bcd7 a89cb6',
+  ].flatMap((row) => row.split(' ').map((hex) => '#' + hex)),
 ]
-export const teams = 'ABCDEFGH'
+export const teams = 'ABCDEFGHIJKL'
+export const MAX_PLAYERS = teams.length
+export const playerName = (slot: Slot, p: number) => slot.name.trim() || 'P' + (p + 1)
 export const controllers = {
   easy: '简单 AI',
   medium: '中等 AI',
@@ -25,7 +42,7 @@ export const controllers = {
   custom: '自编 AI',
 }
 export type Controller = keyof typeof controllers
-export type Slot = { team: number; controller: Controller; code: string }
+export type Slot = { name: string; color: number; team: number; controller: Controller; code: string }
 export type Config = { seed: number; slots: Slot[]; watch: boolean }
 export type Point = { x: number; y: number }
 export enum Tile {

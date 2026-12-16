@@ -26,6 +26,8 @@ const game = (n = 4, seed = 427681, teams = n) =>
     watch: true,
     slots: Array.from({ length: n }, (_, p) => ({
       controller: (['medium', 'strong', 'easy'] as Controller[])[p % 3],
+      name: '',
+      color: p,
       team: p % teams,
       code: '',
     })),

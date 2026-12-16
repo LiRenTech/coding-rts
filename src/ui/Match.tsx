@@ -2,6 +2,7 @@ import { Coins, Focus, Crosshair, Hand, Users, MousePointer2, Flag, ChevronRight
 import { defs, production, building, structures, type Kind } from '../game/catalog'
 import {
   colors,
+  playerName,
   controllers,
   teams,
   CAP,
@@ -105,7 +106,7 @@ export function Match({
           else send({ type: 'train', ids: available.map((e) => e.id), kind })
         }}
       >
-        <img src={icon(kind)} alt="" />
+        <img src={icon(kind, config.slots[0].color)} alt="" />
         <span>
           {name}
           {batch && count > 0 && ` ×${count}`}
@@ -168,8 +169,8 @@ export function Match({
                   onClick={() => focusBase(p)}
                 >
                   <span>
-                    <Soldier p={p} />
-                    <b style={{ color: colors[p] }}>P{p + 1}</b>
+                    <Soldier p={slot.color} />
+                    <b style={{ color: colors[slot.color] }}>{playerName(slot, p)}</b>
                     {teams[slot.team]} 队
                   </span>
                   {pl.alive ? (
@@ -184,7 +185,7 @@ export function Match({
                 </button>
                 {pl.error && (
                   <div className="script-error">
-                    P{p + 1} 脚本已停止 · {pl.error}
+                    {playerName(slot, p)} 脚本已停止 · {pl.error}
                   </div>
                 )}
               </div>
@@ -193,10 +194,13 @@ export function Match({
         </section>
         {single ? (
           <div className="detail">
-            <img src={icon(single.kind, single.p)} alt="" />
+            <img src={icon(single.kind, config.slots[single.p].color)} alt="" />
             <div>
               <h3>
-                {defs[single.kind].name} <b style={{ color: colors[single.p] }}>P{single.p + 1}</b>
+                {defs[single.kind].name}{' '}
+                <b style={{ color: colors[config.slots[single.p].color] }}>
+                  {playerName(config.slots[single.p], single.p)}
+                </b>
               </h3>
               <div className="hp">
                 <span style={{ width: (100 * single.hp) / defs[single.kind].hp + '%' }} />
@@ -219,7 +223,7 @@ export function Match({
                   disabled={groups.size === 1}
                   onClick={() => select(members.map((e) => e.id))}
                 >
-                  <img src={icon(kind, members[0].p)} alt="" />
+                  <img src={icon(kind, config.slots[members[0].p].color)} alt="" />
                   {defs[kind].name}
                   <b>×{members.length}</b>
                 </button>

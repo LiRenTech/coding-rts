@@ -54,7 +54,7 @@ test('idle tanks track a target without rotating their hull, then turn progressi
   const game = new Engine({
     seed: 427681,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, controller: 'medium', code: '' })),
+    slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'medium', code: '' })),
   })
   const tank = game.state.entities[3],
     other = game.state.entities[9]

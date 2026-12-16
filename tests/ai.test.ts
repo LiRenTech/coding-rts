@@ -12,7 +12,13 @@ function duel(first: Controller, second: Controller) {
   return new Engine({
     seed: 427681,
     watch: true,
-    slots: [first, second].map((controller, team) => ({ controller, team, code: '' })),
+    slots: [first, second].map((controller, team) => ({
+      name: '',
+      color: team,
+      controller,
+      team,
+      code: '',
+    })),
   })
 }
 
@@ -21,7 +27,7 @@ test('strong AI responds to enemy aircraft while ignoring nearby allies', () => 
     const engine = new Engine({
       seed: 427681,
       watch: true,
-      slots: [0, 1, 0].map((team) => ({ team, controller: 'strong', code: '' })),
+      slots: [0, 1, 0].map((team) => ({ name: '', color: team, team, controller: 'strong', code: '' })),
     })
     const { entities, players } = engine.state
     const pos = engine.map.starts[owner === 1 ? 1 : 0]
@@ -56,7 +62,7 @@ test('sample script runs, cannot access network and cannot block another AI', as
   const engine = new Engine({
     seed: 42,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, controller: 'custom', code: sample })),
+    slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'custom', code: sample })),
   })
   const a = await sandbox(sample),
     b = await sandbox('function onTick() {while (true) {}}')
@@ -79,7 +85,7 @@ test('custom AI can build across the map only outside enemy HQ protection', asyn
   const engine = new Engine({
     seed: 427681,
     watch: true,
-    slots: [0, 1].map((team) => ({ team, controller: 'custom', code })),
+    slots: [0, 1].map((team) => ({ name: '', color: team, team, controller: 'custom', code })),
   })
   const bot = await sandbox(code)
   try {

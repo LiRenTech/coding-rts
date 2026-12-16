@@ -11,12 +11,12 @@ export default function Editor({
   value,
   save,
   close,
-  p,
+  name,
 }: {
   value: string
   save: (v: string) => void
   close: () => void
-  p: number
+  name: string
 }) {
   const ref = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null)
@@ -62,7 +62,7 @@ export default function Editor({
   return (
     <>
       <div className="dialog-title">
-        <CodeXml />P{p + 1} · AI 脚本
+        <CodeXml />{name} · AI 脚本
         <button className="icon" title="关闭" onClick={close}>
           <X />
         </button>

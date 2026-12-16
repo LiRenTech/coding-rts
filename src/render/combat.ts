@@ -4,6 +4,7 @@ import { Destructions } from './destruction'
 import {
   clamp,
   colors,
+  type Slot,
   distance,
   type Attacker,
   type Effect,
@@ -73,7 +74,7 @@ function flash(c: Pen, shot: Shot, size: number, age: number) {
   c.fillRect(0.08, -0.32, 0.27, 0.64)
 }
 
-function projectile(c: Pen, p: Projectile, size: number, age: number) {
+function projectile(c: Pen, p: Projectile, size: number, age: number, color: number) {
   const { style } = profiles[p.kind]
   const scale = Math.max(0.58, size / 16)
   c.scale(scale, scale)
@@ -101,7 +102,7 @@ function projectile(c: Pen, p: Projectile, size: number, age: number) {
     bar(-6, -3, 3, 6, '#243443')
     bar(-4, -2, 9, 4, '#203347')
     bar(-4, -1, 9, 2, water ? '#70f2ff' : '#fffbe3')
-    bar(-3, -1.5, 2, 3, colors[p.p])
+    bar(-3, -1.5, 2, 3, colors[color])
     bar(3, -1, 3, 2, water ? '#c8ffff' : '#fc5939')
   } else {
     if (style === 'arc') c.scale(1.35, 1.35)
@@ -191,7 +192,7 @@ export class CombatView {
     }
     return time
   }
-  draw(c: Pen, view: Viewport, state: State, time: number) {
+  draw(c: Pen, view: Viewport, state: State, time: number, slots: Slot[]) {
     const size = view.size
     const visible = (x: number, y: number) =>
       x >= -size * 3 && y >= -size * 3 && x < view.width + size * 3 && y < view.height + size * 3
@@ -211,7 +212,7 @@ export class CombatView {
       }
       c.translate(x, y - pose.lift * size)
       c.rotate(pose.angle)
-      projectile(c, p, size, time - p.tick)
+      projectile(c, p, size, time - p.tick, slots[p.p].color)
       c.restore()
     }
     for (const p of state.projectiles) flight(p, state.tick)
@@ -231,6 +232,6 @@ export class CombatView {
       else burst(c, fx, size, age)
       c.restore()
     }
-    this.destructions.draw(c, view, time)
+    this.destructions.draw(c, view, time, slots)
   }
 }

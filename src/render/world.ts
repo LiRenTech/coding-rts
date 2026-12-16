@@ -17,6 +17,7 @@ import {
   TICKS_PER_SECOND,
   TICK_MS,
   colors,
+  playerName,
   idx,
   cell,
   inside,
@@ -191,9 +192,10 @@ export class World {
     this.redraw = true
   }
   private texture(kind: Kind, p: number, part: LayerArt | 'icon' = 'whole') {
-    const key = kind + p + part
+    const paint = this.frame.config.slots[p].color
+    const key = kind + paint + part
     if (!this.textures.has(key)) {
-      const t = Texture.from(part === 'icon' ? strategicIcon(kind, p) : art(kind, p, part))
+      const t = Texture.from(part === 'icon' ? strategicIcon(kind, paint) : art(kind, paint, part))
       t.source.scaleMode = part === 'icon' ? 'linear' : 'nearest'
       this.textures.set(key, t)
     }
@@ -283,7 +285,9 @@ export class World {
   update(f: Frame) {
     const mapChanged = f.map !== this.frame?.map
     const previous = this.frame?.state
-    const newState = f.state !== previous
+    const recolored =
+      !mapChanged && f.config.slots.some((slot, p) => slot.color !== this.frame.config.slots[p].color)
+    const newState = f.state !== previous || recolored
     const newTick = mapChanged || f.state.tick !== previous?.tick || this.frame?.live !== f.live
     if (newTick) {
       this.changed = performance.now()
@@ -310,7 +314,7 @@ export class World {
       if (!mapChanged && f.live)
         for (const fx of f.state.fx) if (fx.type === 'boom') deaths.set(fx.source, destructionTick(fx))
       for (const [id, p] of this.tokens)
-        if (mapChanged || !ids.has(id)) {
+        if (mapChanged || recolored || !ids.has(id)) {
           const death = deaths.get(id)
           if (death !== undefined) this.retiring.set(p, death)
           else destroyPiece(p)
@@ -338,7 +342,7 @@ export class World {
     c.save()
     c.beginPath()
     c.arc(x, y, radius, 0, 2 * Math.PI)
-    c.strokeStyle = colors[owner]
+    c.strokeStyle = colors[this.frame.config.slots[owner].color]
     c.lineWidth = 2
     c.stroke()
     c.restore()
@@ -424,7 +428,7 @@ export class World {
       const { unit, shadow, top, barrel, icon, from } = piece
       const pos = positionAt(piece, blend)
       const { x, y } = this.screen(pos),
-        color = colors[e.p],
+        color = colors[config.slots[e.p].color],
         s = this.size
       const visible =
         x >= -3 * s - 45 &&
@@ -486,15 +490,18 @@ export class World {
         c.strokeStyle = color
         c.lineWidth = 1.4
         c.beginPath()
-        c.roundRect(x - 14, by - 8, 28, 17, 4)
+        const label = playerName(config.slots[e.p], e.p)
+        const width = Math.max(28, Math.min(96, c.measureText(label).width + 10))
+        c.roundRect(x - width / 2, by - 8, width, 17, 4)
         c.fill()
         c.stroke()
         c.fillStyle = 'white'
-        c.fillText('P' + (e.p + 1), x, by + 1)
+        c.fillText(label, x, by + 1, width - 8)
       } else if (e.kind === 'hq') {
         const mine = e.p === 0 && !config.watch
         const text =
-          'P' + (e.p + 1) + (mine ? '  ·  你' : '  ·  ' + teams[config.slots[e.p].team] + ' 队')
+          playerName(config.slots[e.p], e.p) +
+          (mine ? '  ·  你' : '  ·  ' + teams[config.slots[e.p].team] + ' 队')
         c.font = 'bold 13px system-ui, sans-serif'
         c.textAlign = 'center'
         c.textBaseline = 'middle'
@@ -534,7 +541,7 @@ export class World {
     }
     this.app.render()
     this.forest.drawDust(c, this.view, time)
-    this.combat.draw(c, this.view, state, time)
+    this.combat.draw(c, this.view, state, time, config.slots)
     for (const fx of state.fx) {
       if (fx.type !== 'construction' && fx.type !== 'ready') continue
       if (fx.type === 'construction' && this.size >= 8 && this.forest.clearing(fx.source)) continue
@@ -542,9 +549,9 @@ export class World {
       c.globalAlpha = clamp(1 - age / 6, 0, 1)
       if (fx.type === 'construction') {
         const box = buildingBox(this.view, fx)
-        c.fillStyle = colors[fx.p] + '44'
+        c.fillStyle = colors[config.slots[fx.p].color] + '44'
         c.fillRect(box.x, box.y, box.width, box.height)
-      } else ring(fx, 0.45 + age * 0.12, colors[fx.p])
+      } else ring(fx, 0.45 + age * 0.12, colors[config.slots[fx.p].color])
       c.globalAlpha = 1
     }
     if (this.mark) {

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { controllers, type Config, type Slot } from '../game/model'
+import { colors, MAX_PLAYERS, controllers, type Config, type Slot } from '../game/model'
 import { sample } from '../ai/sample'
 
 export const newSlot = (p: number): Slot => ({
+  name: '',
+  color: p,
   team: p,
   controller: 'medium',
   code: sample,
@@ -23,16 +25,24 @@ function load(): Config {
     if (
       Array.isArray(v?.slots) &&
       v.slots.length >= 2 &&
-      v.slots.length <= 8 &&
+      v.slots.length <= MAX_PLAYERS &&
       Number.isInteger(v.seed)
     )
       return {
         ...v,
         // Preserve custom scripts when loading settings from the former style selector.
-        slots: v.slots.map(({ controller, style, team, code }: Slot & { style?: string }) => {
-          const selected = controller ?? style
-          return { team, code, controller: Object.hasOwn(controllers, selected) ? selected : 'medium' }
-        }),
+        slots: v.slots.map(
+          ({ controller, style, team, code, name, color }: Slot & { style?: string }, p: number) => {
+            const selected = controller ?? style
+            return {
+              name: typeof name === 'string' ? name.slice(0, 12) : '',
+              color: Number.isInteger(color) && colors[color] ? color : p,
+              team: Number.isInteger(team) && team >= 0 && team < v.slots.length ? team : p,
+              code,
+              controller: Object.hasOwn(controllers, selected) ? selected : 'medium',
+            }
+          },
+        ),
       }
   } catch {
     /* private mode */

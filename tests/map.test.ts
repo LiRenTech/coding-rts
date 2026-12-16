@@ -23,7 +23,7 @@ test('seeds span open plains, mountain mazes, inland water and archipelagos', ()
 })
 
 test('starts have building space, land routes and, on ocean maps, access to the open sea', () => {
-  for (let count = 2; count <= 8; count++)
+  for (let count = 2; count <= 12; count++)
     for (const seed of [0, 2, 6, 8, 12, 15, 20, 25, 26, 38, 137, 358, 427681]) {
       const m = generate(seed, count)
       assert.deepEqual(m, generate(seed, count))
