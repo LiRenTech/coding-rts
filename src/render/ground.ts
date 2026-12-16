@@ -202,6 +202,30 @@ export function treeBrush(pitch: number) {
   }
 }
 
+// Depth in terrain pixels. Reserve blue - red > 64 for water, so the
+// animated close-up can read the coastline directly from the painted map.
+// A smooth green ramp across the first tile locates the travelling surf.
+const seaStops = [
+  [0, 127, 217, 201],
+  [4, 73, 202, 184],
+  [10, 46, 182, 177],
+  [18, 32, 156, 172],
+  [32, 25, 129, 164],
+  [56, 23, 105, 152],
+  [94, 21, 86, 136],
+  [155, 19, 68, 117],
+  [215, 16, 56, 104],
+]
+const sea = Uint32Array.from({ length: seaStops[seaStops.length - 1][0] + 1 }, (_, d) => {
+  let k = 1
+  while (d > seaStops[k][0]) k++
+  const a = seaStops[k - 1],
+    b = seaStops[k]
+  const t = (d - a[0]) / (b[0] - a[0])
+  const channel = (i: number) => Math.round(a[i] + (b[i] - a[i]) * t)
+  return 0xff000000 | (channel(3) << 16) | (channel(2) << 8) | channel(1)
+})
+
 export function paintGround(
   map: Terrain,
   c: Ctx,
@@ -224,20 +248,6 @@ export function paintGround(
   const color = (hex: string) =>
     0xff000000 | parseInt(hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2), 16)
   const { moisture, heat } = climate(map.seed)
-  const sea = [
-    '81d9d5',
-    '4dbfcb',
-    '36abc4',
-    '2c96b9',
-    '2688b1',
-    '207eab',
-    '20729f',
-    '1d6792',
-    '1b608c',
-    '195984',
-    '18527d',
-    '164b76',
-  ].map(color)
   const beach = ['e5cc7e', 'f4dc90', 'c69458', '956644', '644e37', 'b4eddb'].map(color)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -297,30 +307,23 @@ export function paintGround(
                 ? beach[0]
                 : soil(wet, heat(u, v), g)
       } else {
-        const depth = d + b * 1.7 + fine
-        // Keep the shallow surf bright; broad, uneven depth bands separate the
-        // open sea from the shelf at both texture resolutions.
-        const q =
-          depth < 1.4
-            ? 0
-            : depth < 5
-              ? 1
-              : depth < 9
-                ? 2
-                : depth < 15
-                  ? 3
-                  : depth < 22
-                    ? 4
-                    : depth < 32
-                      ? 5
-                      : depth < 46
-                        ? 6
-                        : 7 + clamp(Math.floor((depth - 46) / 32 + a * 0.8 + b * 0.25), 0, 4)
-        data[i] = compact
-          ? depth < 1.7
-            ? beach[5]
-            : sea[q]
-          : mask[i - 2 * w]
+        // Break up parallel depth contours. Broad shoals and darker channels
+        // remain visible at overview scale, even without animated ripples.
+        const swell = n(x / (scale * 27) + b, y / (scale * 6) + b * 0.8 + a)
+        const depth = d + b * 1.2 + fine * 0.6
+        const shelf = Math.min(d / 85, 1)
+        const q = clamp(
+          Math.round(Math.min(depth, 175) + shelf * (a * 37 + b * 20 + swell * 12)),
+          0,
+          sea.length - 1,
+        )
+        if (compact) {
+          // Broad, low-contrast facets stay legible without animated glints.
+          const facet = swell + 0.42 * fine
+          const light = facet > 0.9 ? 0x1b1b10 : facet > 0.55 ? 0x0a0a05 : 0
+          data[i] = depth < 1.7 ? beach[5] : sea[q] + light
+        } else
+          data[i] = mask[i - 2 * w]
             ? beach[3]
             : mask[i - 3 * w]
               ? beach[4]
@@ -335,9 +338,16 @@ export function paintGround(
       y = Math.floor(r() * h),
       i = y * w + x
     if (!mask[i]) {
+      // Keep the same random draws as the land decoration pass expects.
+      // A few submerged pebbles are visible only through the shallow shelf.
       if (r() < 0.27) {
-        rect(c, r() < 0.6 ? '#85ded96b' : '#114e7c55', x, y, 2 + r() * 6, 1)
-        if (r() < 0.3) rect(c, '#8de7e56b', x + 4, y - 2, 2, 1)
+        const width = 1 + Math.floor(r() * 2),
+          offset = Math.round(r() * 2),
+          pair = r() < 0.3
+        if (compact || dist[i] < 15 || dist[i] > 54) continue
+        rect(c, '#0d576638', x, y, width, 1)
+        rect(c, '#a5eac928', x, y - 1, width, 1)
+        if (pair) rect(c, '#0d57662a', x + 2, y + offset, 1, 1)
       }
     } else if (dist[i] > 18 * scale) {
       const light = r() < 0.43

@@ -1,9 +1,9 @@
 import 'pixi.js/prepare'
-import { Application, Container, Sprite, Texture } from 'pixi.js'
+import { Application, Container, RendererType, Sprite, Texture } from 'pixi.js'
 import { rotatingTop, interpolateAngle } from '../game/angles'
 import { Viewport } from './camera'
 import { buildingBox, drawBuildingBox, drawBuildGrid } from './buildGrid'
-import { Waves } from './waves'
+import { CanvasWaves, Waves, waveStrength } from './waves'
 import { Forest } from './forest'
 import { CombatView } from './combat'
 import { DESTRUCTION_TICKS, destructionTick } from './destruction'
@@ -67,7 +67,8 @@ export class World {
   private overview?: Texture
   private detail?: Texture
   private painter?: Worker
-  private waves = new Waves()
+  private waves?: Waves | CanvasWaves
+  private water = 0
   private forest = new Forest()
   private combat = new CombatView()
   private shadows = new Container()
@@ -131,7 +132,6 @@ export class World {
       this.ground,
       this.closeGround,
       this.forest,
-      this.waves,
       this.shadows,
       this.pieces,
       this.symbols,
@@ -158,6 +158,7 @@ export class World {
     this.layout()
   }
   private layout() {
+    this.water = this.frame ? waveStrength(this.view, this.frame.map) : 0
     this.world.scale.set(this.view.zoom)
     this.world.position.set(this.view.x, this.view.y)
     this.report(this.view)
@@ -229,6 +230,8 @@ export class World {
     this.painter?.terminate()
     this.ground.texture = Texture.EMPTY
     this.closeGround.texture = Texture.EMPTY
+    this.waves?.destroy()
+    this.waves = undefined
     this.overview?.destroy(true)
     this.overview = undefined
     if (this.detail) {
@@ -240,7 +243,6 @@ export class World {
   }
   private loadGround(map: Terrain) {
     this.clearGround()
-    this.waves.reset(map)
     const ctx = canvas(W * OVERVIEW_PITCH, H * OVERVIEW_PITCH)
     this.forest.reset(paintGround(map, ctx, OVERVIEW_PITCH, 'collect'))
     this.overview = Texture.from(ctx.canvas)
@@ -370,7 +372,9 @@ export class World {
     if (this.view.step(dt)) this.layout()
     const far = this.size < 9
     if (this.frame.speed) this.elapsed += dt
-    const waterFrame = Math.floor(this.elapsed * (far ? 12 : 24))
+    const movingWater = this.water > 0 && !!this.detail
+    const gpu = this.app.renderer.type === RendererType.WEBGL
+    const waterFrame = movingWater ? Math.floor(this.elapsed * (gpu && this.size >= 12 ? 24 : 12)) : 0
     if (!this.redraw && !this.mark && waterFrame === this.waterFrame) return
     this.waterFrame = waterFrame
     this.redraw =
@@ -378,11 +382,24 @@ export class World {
     // Crossfade only in the short overlap. At either end a single terrain
     // texture and a single set of unit sprites participate in the draw.
     const detail = clamp((this.size - 7.5) / 3, 0, 1)
-    this.closeGround.alpha = this.detail ? detail : 0
-    this.closeGround.visible = this.closeGround.alpha > 0
-    this.ground.visible = this.closeGround.alpha < 1
-    this.forest.renderTrees(this.view, this.closeGround.alpha)
-    this.waves.animate(this.view, this.elapsed, far)
+    const alpha = this.detail ? detail : 0
+    this.closeGround.alpha = alpha
+    this.closeGround.visible = alpha > 0 && !(movingWater && gpu)
+    if (movingWater && !this.waves) {
+      // The shader replaces the close terrain draw. Canvas adds only reflections.
+      const layer = gpu ? new Waves(this.detail!) : new CanvasWaves(this.frame.map)
+      this.waves = this.world.addChildAt(layer, this.world.getChildIndex(this.forest))
+    }
+    if (this.waves) {
+      this.waves.visible = movingWater
+      if (movingWater) {
+        // Inland maps have gentler ripples and less surf than the open sea.
+        const wind = this.frame.map.seaLane ? 1 : 0.65
+        this.waves.animate(this.view, this.elapsed * wind, this.water * wind, alpha)
+      }
+    }
+    this.ground.visible = alpha < 1
+    this.forest.renderTrees(this.view, alpha)
     this.pieces.visible = this.shadows.visible = detail > 0
     this.pieces.alpha = this.shadows.alpha = detail
     this.symbols.visible = detail < 1
@@ -624,7 +641,6 @@ export class World {
     cancelAnimationFrame(this.raf)
     this.resizeObserver?.disconnect()
     this.clearGround()
-    this.waves.release()
     this.forest.reset([])
     if (this.app.renderer) this.app.destroy(true, { children: true })
     for (const t of this.textures.values()) t.destroy(true)
