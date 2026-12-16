@@ -18,6 +18,7 @@ import {
   CAP,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  trainableCount,
   type Point,
   type State,
   type Snapshot,
@@ -133,6 +134,8 @@ export class Engine {
       return
     }
     if (cmd.type === 'train') {
+      const requested = 'id' in cmd && cmd.count !== undefined ? cmd.count : 1
+      if (!Number.isSafeInteger(requested) || requested <= 0) return
       const ids = new Set('id' in cmd ? [cmd.id] : Array.isArray(cmd.ids) ? cmd.ids : [])
       const factories = st.entities
         .filter(
@@ -151,11 +154,12 @@ export class Engine {
           if (fac === factories[0]) this.warn(p, '生产队列已满')
           break
         }
-        if (player.gold < cost) return this.warn(p, '金币不足')
-        if (used >= CAP) return this.warn(p, '已达到单位上限')
-        player.gold -= cost
-        fac.queue.push(cmd.kind)
-        used++
+        const slots = Math.min(requested, QUEUE_LIMIT - fac.queue.length)
+        const count = trainableCount(cmd.kind, slots, player.gold, CAP - used)
+        if (!count) return this.warn(p, player.gold < cost ? '金币不足' : '已达到单位上限')
+        player.gold -= cost * count
+        for (let i = 0; i < count; i++) fac.queue.push(cmd.kind)
+        used += count
       }
       return
     }

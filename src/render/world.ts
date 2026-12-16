@@ -9,7 +9,7 @@ import { Forest } from './forest'
 import { CombatView } from './combat'
 import { DESTRUCTION_TICKS, destructionTick } from './destruction'
 import { drawGoals, positionAt } from './goals'
-import { art, spriteScale, strategicIcon, type LayerArt } from './art'
+import { art, chassisHalfSize, spriteScale, strategicIcon, type LayerArt } from './art'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
 import { building, defs, type Kind } from '../game/catalog'
 import {
@@ -53,6 +53,7 @@ type Piece = {
   icon: Sprite
   from: Entity
   to: Entity
+  screen?: Point
 }
 function destroyPiece(p: Piece) {
   p.top?.destroy()
@@ -191,6 +192,23 @@ export class World {
   }
   screen(pos: Point) {
     return this.view.screen(pos)
+  }
+  inSelection(e: Entity, start: Point, end: Point) {
+    // A new simulation tick can arrive before the interpolated sprite is redrawn.
+    const piece = this.tokens.get(e.id)
+    const { x, y } = piece?.screen ?? this.screen(e)
+    const dx = x - clamp(x, Math.min(start.x, end.x), Math.max(start.x, end.x))
+    const dy = y - clamp(y, Math.min(start.y, end.y), Math.max(start.y, end.y))
+    // Keep large buildings precise so selecting troops beside them doesn't grab the base.
+    let radius = 3
+    if (!building(e.kind)) {
+      const half =
+        this.size < 9 && piece?.screen
+          ? piece.icon.width / 2
+          : chassisHalfSize(e.kind) * spriteScale(e.kind)
+      radius = Math.max(radius, half * this.view.zoom)
+    }
+    return dx * dx + dy * dy <= radius * radius
   }
   refresh() {
     this.redraw = true
@@ -451,7 +469,8 @@ export class World {
       const piece = this.tokens.get(e.id)!
       const { unit, shadow, top, barrel, icon, from } = piece
       const pos = positionAt(piece, blend)
-      const { x, y } = this.screen(pos),
+      piece.screen = this.screen(pos)
+      const { x, y } = piece.screen,
         color = colors[config.slots[e.p].color],
         s = this.size
       const visible =

@@ -637,6 +637,72 @@ test('batch production charges once per eligible factory and respects both capac
   assert.equal(players[0].gold, (100 - (CAP - 4 - 21)) * cost)
 })
 
+test('one train order fills the same 15 slots for land, air and every naval unit', () => {
+  for (const [source, kind] of [
+    ['factory', 'tank'],
+    ['airfield', 'heli'],
+    ['port', 'ship'],
+    ['port', 'cruiser'],
+    ['port', 'sub'],
+    ['port', 'builderShip'],
+  ] as const) {
+    const e = game(2)
+    const { entities, players } = e.state
+    const factory = entities[1]
+    factory.kind = source
+    if (source === 'port') e.map.tiles[idx(factory.x, factory.y)] = Tile.Water
+    const order = { type: 'train', id: factory.id, kind, count: 15 } as const
+    const { cost, seconds } = defs[kind]
+    players[0].gold = 16 * cost
+    e.order(0, order)
+    assert.deepEqual(factory.queue, Array(15).fill(kind))
+    e.order(0, order)
+    assert.equal(factory.queue.length, 15)
+    assert.equal(players[0].gold, cost)
+    advanceTicks(e, seconds * TICKS_PER_SECOND)
+    assert.equal(e.state.entities.at(-1)!.kind, kind)
+    assert.equal(factory.queue.length, 14)
+    const before = players[0].gold
+    e.order(0, order)
+    assert.equal(factory.queue.length, 15)
+    assert.equal(players[0].gold, before - cost)
+  }
+})
+
+test('shipyard additions retain work and order and charge only for affordable, available slots', () => {
+  const e = game(2)
+  const player = e.state.players[0]
+  const port = e.state.entities[1]
+  port.kind = 'port'
+  e.map.tiles[idx(port.x, port.y)] = Tile.Water
+  const train = (kind: Kind, count?: number) => e.order(0, { type: 'train', id: port.id, kind, count })
+  for (const count of [0, -1, 1.5, NaN, Infinity]) train('ship', count)
+  assert.equal(port.queue.length, 0)
+  assert.equal(player.gold, 480)
+  train('ship')
+  advanceTicks(e, 10)
+  player.gold = 2 * defs.sub.cost + 1
+  train('sub', 15)
+  assert.equal(player.gold, 1)
+  assert.equal(port.work, 10)
+  assert.deepEqual(port.queue, ['ship', 'sub', 'sub'])
+  advanceTicks(e, defs.ship.seconds * TICKS_PER_SECOND - 10)
+  assert.equal(e.state.entities.at(-1)!.kind, 'ship')
+  assert.deepEqual(port.queue, ['sub', 'sub'])
+  // Other factories' pending orders also reserve population.
+  player.gold = 100000
+  for (let i = 0; i < 4; i++) {
+    const other = createEntity(100 + i, 0, 'factory', e.map.starts[0])
+    other.queue = Array(14).fill('tank')
+    e.state.entities.push(other)
+  }
+  const free = CAP - 5 - 4 * 14 - port.queue.length
+  train('builderShip', 15)
+  train('cruiser', 15)
+  assert.deepEqual(port.queue, ['sub', 'sub', ...Array(free).fill('builderShip')])
+  assert.equal(player.gold, 100000 - free * defs.builderShip.cost)
+})
+
 test('factory capacity, costs and completion times agree with the catalog', () => {
   const e = game(2)
   const player = e.state.players[0]

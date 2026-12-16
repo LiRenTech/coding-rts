@@ -72,9 +72,10 @@ export const defFields: Field[] = [
 export const commands: { title: string; help: string; examples: Order[] }[] = [
   {
     title: '生产部队',
-    help: 'id 指定一座已完工的己方大本营或工厂，或用 ids 批量排产。只接受匹配的兵种，资源不足时优先安排队列较短的建筑。',
+    help: '用 id 指定一座已完工的己方大本营或工厂，count 可选，须为正整数，默认追加 1 个。实际数量受队列空位、金币和人口限制，只按实际入队数量扣费。用 ids 批量排产时每座最多追加 1 个，优先安排队列较短的建筑。',
     examples: [
       { type: 'train', id: 2, kind: 'tank' },
+      { type: 'train', id: 6, kind: 'ship', count: QUEUE_LIMIT },
       { type: 'train', ids: [2, 8], kind: 'heavy' },
     ],
   },

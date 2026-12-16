@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from 'react'
 import {
   Coins,
   Focus,
@@ -19,6 +20,7 @@ import {
   BUILD_RANGE,
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
+  trainableCount,
   buildProgress,
   visibleTowerRange,
   type Config,
@@ -93,6 +95,25 @@ export function Match({
   const queued = finished.reduce((sum, unit) => sum + unit.queue.length, 0)
   const available = finished.filter((unit) => unit.queue.length < QUEUE_LIMIT)
   const gold = state.players[0].gold
+  const [maximum, setMaximum] = useState(false)
+  // A new selection defaults to a single order to avoid spending the whole budget by accident.
+  useLayoutEffect(() => setMaximum(false), [single?.id])
+  const slots = single && maximum && available.length ? QUEUE_LIMIT - queued : available.length
+  function queueHint() {
+    if (finished.length < units.length)
+      return (
+        units.length -
+        finished.length +
+        ' 座' +
+        (units[0].kind === 'hq' ? '大本营' : '工厂') +
+        '建造中，完工后才能排产'
+      )
+    if (!available.length) return '生产队列已满'
+    if (!remaining) return '已达到单位上限，排队中的单位也占人口'
+    if (!single) return '每座最多加 1 个，按钮显示本次数量和总价'
+    if (maximum) return '根据金币、人口和队列空位，显示可追加数量和总价'
+  }
+  const hint = factory && queueHint()
   function focusBase(p: number) {
     const base =
       rows[p].base ?? rows[p].builders[0] ?? state.entities.find((e) => e.id === rows[p].army[0])
@@ -103,17 +124,20 @@ export function Match({
   function row(kind: Kind) {
     const dry = kind === 'port' && !hasWater
     const { name, cost, seconds } = defs[kind]
-    const batch = !building(kind) && !single
-    const count = batch ? Math.min(available.length, remaining, Math.floor(gold / cost)) : 1
+    const train = !building(kind)
+    const batch = train && (!single || maximum)
+    const count = train ? trainableCount(kind, slots, gold, remaining) : 1
+    const short = train && slots > 0 && remaining > 0 && gold < cost
+    const duration = single && count > 1 ? seconds * count : seconds
     return (
       <button
         className={'item ' + (build === kind ? 'chosen' : '')}
         key={kind}
-        disabled={dry || gold < cost || (!building(kind) && (!available.length || !remaining))}
+        disabled={dry || gold < cost || !count}
         title={dry ? '这张地图没有水域，无法建造海军工厂' : undefined}
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)
-          else if (single) send({ type: 'train', id: single.id, kind })
+          else if (single) send({ type: 'train', id: single.id, kind, count })
           else send({ type: 'train', ids: available.map((e) => e.id), kind })
         }}
       >
@@ -130,7 +154,7 @@ export function Match({
                 {count ? cost * count : cost}
               </>
             )}
-            {seconds ? ' · ' + seconds + 's' : ''}
+            {short ? ' · 差' + (cost - gold) + '金' : ' · ' + duration + 's'}
           </small>
         </span>
       </button>
@@ -288,28 +312,32 @@ export function Match({
         {manual && factory ? (
           <section className="items">
             <h3>
-              生产部队{' '}
+              生产部队
+              {single && !single.buildRemaining && (
+                <span className="mode queue-mode" role="group" aria-label="排产数量">
+                  <button
+                    aria-pressed={!maximum}
+                    className={!maximum ? 'active' : ''}
+                    onClick={() => setMaximum(false)}
+                  >
+                    单个
+                  </button>
+                  <button
+                    aria-pressed={maximum}
+                    className={maximum ? 'active' : ''}
+                    onClick={() => setMaximum(true)}
+                  >
+                    最大
+                  </button>
+                </span>
+              )}
               {finished.length > 0 && (
                 <small>
                   {single ? '队列' : '总队列'} {queued} / {QUEUE_LIMIT * finished.length}
                 </small>
               )}
             </h3>
-            {finished.length < units.length && (
-              <p className="batch-hint">
-                {units.length - finished.length} 座{units[0].kind === 'hq' ? '大本营' : '工厂'}
-                建造中，完工后才能排产
-              </p>
-            )}
-            {!single && finished.length === units.length && (
-              <p className="batch-hint">
-                {!available.length
-                  ? '所有生产队列已满'
-                  : !remaining
-                    ? '已达到单位上限'
-                    : '每座最多加 1 个，按钮显示本次数量和总价'}
-              </p>
-            )}
+            {hint && <p className="batch-hint">{hint}</p>}
             <div>{factory.map(row)}</div>
             {single && single.queue.length > 0 && (
               <div className="queue">

@@ -235,15 +235,10 @@ export function Battlefield(props: Props) {
     const add = (ids: number[]) => select(e.shiftKey ? [...new Set([...selected, ...ids])] : ids)
     if (a.dragging) {
       if (a.touch) return
-      const start = v.position(a.at)
+      lastClick.current = { id: -1, at: 0 }
       add(
         state.entities
-          .filter(
-            (u) =>
-              (!manual || u.p === 0) &&
-              (u.x - pos.x) * (u.x - start.x) <= 0 &&
-              (u.y - pos.y) * (u.y - start.y) <= 0,
-          )
+          .filter((u) => (!manual || u.p === 0) && v.inSelection(u, a.at, a.last))
           .map((e) => e.id),
       )
       return

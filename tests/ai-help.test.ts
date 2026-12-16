@@ -47,6 +47,7 @@ test('the copy-ready prompt includes the live catalogue, production rules and bo
     'stop',
     'train',
     'train',
+    'train',
   ])
   for (const order of orders) assert.ok(prompt.includes(JSON.stringify(order)))
   const custom = promptFor('  优先造船  ')

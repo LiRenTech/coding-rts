@@ -69,6 +69,11 @@ export type Entity = Point & {
   queue: Kind[]
   work: number
 }
+// The production preview and the simulation use the same population and cost limits.
+export function trainableCount(kind: Kind, slots: number, gold: number, populationLeft: number) {
+  return Math.max(0, Math.min(slots, Math.floor(gold / defs[kind].cost), populationLeft))
+}
+
 export function buildProgress(entity: Entity) {
   const total = defs[entity.kind].seconds * TICKS_PER_SECOND
   return entity.buildRemaining ? (total - entity.buildRemaining) / total : 1
@@ -134,7 +139,7 @@ type Selection = { id: number } | { ids: number[] }
 export type Order =
   | (Selection & Point & { type: 'build'; kind: Kind })
   | { type: 'assist'; ids: number[]; target: number }
-  | (Selection & { type: 'train'; kind: Kind })
+  | ({ type: 'train'; kind: Kind } & ({ id: number; count?: number } | { ids: number[] }))
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'move' | 'advance'; ids: number[]; x: number; y: number }
   | { type: 'stop'; ids: number[] }

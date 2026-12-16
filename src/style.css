@@ -973,6 +973,17 @@ button.score-row {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+.queue-mode {
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+}
+.items .queue-mode button {
+  height: 28px;
+  min-width: 44px;
+  font-size: 0.8rem;
+  border-radius: 5px;
+}
 .items > div:not(.queue) {
   display: grid;
   grid-template-columns: 1fr 1fr;
