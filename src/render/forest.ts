@@ -3,14 +3,15 @@ import { cell, clamp, idx, TICKS_PER_SECOND, W, type Point, type State } from '.
 import { stream } from '../game/random'
 import { BUILDING_HALF_SIZE } from './buildGrid'
 import type { Viewport } from './camera'
-import { canvas, OVERVIEW_PITCH, S, treeBrush, type Tree } from './ground'
+import { canvas, OVERVIEW_PITCH, S, treeBrush } from './ground'
+import { treeSize, type Tree } from './trees'
 import { billow, dustCloud, stamp } from './smoke'
 
 // Coordinates below use the native 16-pixel terrain grid. A tree belongs to
 // the chunk containing its trunk, with room to paint across the boundary.
 const CHUNK = S * 16
-const PAD = 8
-const TOP = 24
+const PAD = 16
+const TOP = 32
 const REVEAL_START = 0.06
 const REVEAL_DURATION = 0.15
 const STRIDE = Math.ceil((W * S) / CHUNK) + 1
@@ -42,6 +43,7 @@ export class Forest extends Container {
       }
       grove.trees.push(tree)
     }
+    for (const g of this.groves.values()) g.trees.sort((a, b) => a.y - b.y)
   }
 
   private invalidate(g: Grove) {
@@ -64,10 +66,10 @@ export class Forest extends Container {
     const x = site.x * S,
       y = site.y * S
     const half = BUILDING_HALF_SIZE * S
-    const left = x - half - 6,
-      right = x + half + 6
+    const left = x - half - PAD,
+      right = x + half + PAD
     const top = y - half - 2,
-      bottom = y + half + 19
+      bottom = y + half + TOP
     const cleared: Tree[] = []
     for (let v = Math.floor(top / CHUNK); v <= Math.floor(bottom / CHUNK); v++) {
       for (let u = Math.floor(left / CHUNK); u <= Math.floor(right / CHUNK); u++) {
@@ -75,6 +77,8 @@ export class Forest extends Container {
         if (!g) continue
         for (const t of g.trees) {
           if (t.x < left || t.x >= right || t.y < top || t.y >= bottom || this.removed.has(t)) continue
+          const { radius, height } = treeSize(t.species, t.variant)
+          if (t.x + radius < x - half || t.x - radius >= x + half || t.y - height >= y + half) continue
           this.removed.add(t)
           cleared.push(t)
           this.invalidate(g)
@@ -138,7 +142,7 @@ export class Forest extends Container {
     if (!patch.dirty) return
     const draw = this.brush(pitch)
     ctx.clearRect(g.x, g.y, CHUNK + 2 * PAD, CHUNK + TOP + PAD)
-    for (const t of g.trees) if (!this.removed.has(t)) draw(ctx, t.x, t.y, t.variant)
+    for (const t of g.trees) if (!this.removed.has(t)) draw(ctx, t)
     sprite.texture.source.update()
     patch.dirty = false
   }
@@ -180,7 +184,7 @@ export class Forest extends Container {
       c.scale(view.zoom, view.zoom)
       c.imageSmoothingEnabled = false
       if (t < 0.24) {
-        const pine = this.brush(S)
+        const draw = this.brush(S)
         for (const tree of cloud.trees) {
           const u = clamp((t - 0.05 * tree.variant) / 0.19, 0, 1)
           if (u >= 1) continue
@@ -190,7 +194,7 @@ export class Forest extends Container {
           c.rotate((dx < 0 ? -1 : 1) * (0.9 + tree.variant * 0.4) * u ** 2)
           c.scale(1 - u * 0.28, 1 - u * 0.62)
           c.globalAlpha = 1 - u ** 3
-          pine(c, 0, 0, tree.variant)
+          draw(c, tree, 0, 0)
           c.restore()
         }
       }

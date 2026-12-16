@@ -1,5 +1,6 @@
-import { noise, rng } from '../game/random'
-import { climate, soil } from './biomes'
+import { noise, rng, stream } from '../game/random'
+import { climate, soil, treeSpecies, type Species } from './biomes'
+import { paintTree, type Tree } from './trees'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
 
 export const S = 16
@@ -32,27 +33,6 @@ export function poly(c: Ctx, color: string, points: number[]) {
     row.sort((a, b) => a - b)
     for (let i = 0; i < row.length; i += 2) c.fillRect(row[i], y, row[i + 1] - row[i] + 1, 1)
   }
-}
-function pine(c: Ctx, x: number, y: number, r: () => number) {
-  c.save()
-  c.translate(x, y)
-  const t = r(),
-    h = 10 + Math.floor(r() * 8)
-  const dark = t > 0.55 ? '#174f3a' : '#1c563e',
-    mid = t > 0.55 ? '#287145' : '#347f42',
-    light = t > 0.55 ? '#4f9846' : '#68a241'
-  rect(c, '#24462350', -3, -3, 10, 4)
-  rect(c, '#344626', -1, -5, 3, 5)
-  for (let i = 0; i < 3; i++) {
-    const b = -2 - i * Math.floor((h - 4) / 3),
-      w = 5 - i
-    poly(c, '#173f32', [-w, b, 0, b - 8, w, b, w - 2, b + 1, -w + 1, b + 1])
-    poly(c, dark, [-w, b, 0, b - 9, w - 1, b, 0, b - 1, -2, b])
-    poly(c, mid, [-w, b - 1, 0, b - 9, 1, b - 3, -1, b - 4, -1, b - 2])
-    rect(c, light, -2, b - 6, 2, 2)
-    rect(c, light, -3, b - 4, 1, 2)
-  }
-  c.restore()
 }
 function peak(c: Ctx, x: number, y: number, r: () => number) {
   c.save()
@@ -147,16 +127,27 @@ function peak(c: Ctx, x: number, y: number, r: () => number) {
 }
 // Drawing thousands of individual pixel polygons stalls the lobby on
 // heavily forested or mountainous maps. Rasterize a small sheet per style.
-function sprites(scale: number, paint: typeof pine) {
+function sprites(
+  scale: number,
+  paint: (c: Ctx, x: number, y: number, r: () => number, variant: number) => void,
+) {
   const size = 48 * scale,
     variants = 32
-  const sheet =
+  const surface = (side: number) =>
     typeof OffscreenCanvas === 'undefined'
-      ? canvas(size * variants, size)
-      : new OffscreenCanvas(size * variants, size).getContext('2d')!
+      ? canvas(side * variants, side)
+      : new OffscreenCanvas(side * variants, side).getContext('2d')!
+  const full = surface(48)
   const random = rng(937)
-  sheet.scale(scale, scale)
-  for (let i = 0; i < variants; i++) paint(sheet, i * 48 + 24, 32, random)
+  for (let i = 0; i < variants; i++) paint(full, i * 48 + 24, 32, random, i / variants)
+  // Downsample the finished pixels once. Scaling individual leaf strokes
+  // would leave transparent gaps in the overview.
+  const sheet = scale === 1 ? full : surface(size)
+  if (sheet !== full) {
+    sheet.imageSmoothingEnabled = true
+    sheet.imageSmoothingQuality = 'high'
+    sheet.drawImage(full.canvas, 0, 0, size * variants, size)
+  }
   return (c: Ctx, x: number, y: number, variant: number) => {
     const sx = Math.floor(variant * variants) * size
     c.drawImage(sheet.canvas, sx, 0, size, size, x - 24, y - 32, 48, 48)
@@ -169,11 +160,6 @@ function distantPeak(c: Ctx, a: number, b: number, r: () => number) {
   poly(c, '#75837a', [a - 13, b + 4, a, b - h + 1, a + 11, b + 4])
   poly(c, '#a3ab9c', [a - 11, b + 4, a, b - h, a + 2, b + 3])
   poly(c, '#e1e3c5', [a - 7, b - h + 9, a, b - h, a + 5, b - h + 7, a, b - h + 5])
-}
-
-function distantPine(c: Ctx, a: number, b: number, r: () => number) {
-  poly(c, '#23573c', [a - 7, b + 6, a, b - 10, a + 8, b + 6])
-  poly(c, r() < 0.45 ? '#398040' : '#4a8942', [a - 6, b + 2, a, b - 10, a + 1, b + 1])
 }
 
 function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolean, last: boolean) {
@@ -198,9 +184,22 @@ function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolea
   c.restore()
 }
 export const OVERVIEW_PITCH = 6
-export type Tree = { x: number; y: number; variant: number }
 export function treeBrush(pitch: number) {
-  return sprites(pitch / S, pitch < S ? distantPine : pine)
+  const brushes = new Map<Species, ReturnType<typeof sprites>>()
+  return (c: Ctx, tree: Tree, x = tree.x, y = tree.y) => {
+    const { species, variant } = tree
+    let draw = brushes.get(species)
+    if (!draw) {
+      draw = sprites(pitch / S, (sheet, a, b, r, v) => {
+        sheet.save()
+        sheet.translate(a, b)
+        paintTree(sheet, species, v, r)
+        sheet.restore()
+      })
+      brushes.set(species, draw)
+    }
+    draw(c, x, y, variant)
+  }
 }
 
 export function paintGround(
@@ -371,6 +370,10 @@ export function paintGround(
   const mountain = sprites(scale, compact ? distantPeak : peak)
   const tree = forest === 'bake' ? treeBrush(pitch) : undefined
   const trees: Tree[] = []
+  // Keep coverage independent of sprite choices, including in the worker
+  // that skips trees but still needs to know where to put small rocks.
+  const cover = stream(map.seed, 118)
+  const grow = stream(map.seed, 119)
   // Draw small groves and peaks back to front.
   for (let row = 0; row < H; row++)
     for (let col = 0; col < W; col++) {
@@ -387,15 +390,26 @@ export function paintGround(
         const wet = moisture(pos.x, pos.y, bank)
         const density =
           wet + 0.27 * n(col * 0.105 + 8, row * 0.105 + 9) + 0.1 * n(col * 0.31, row * 0.31)
-        const count = density > 0.98 ? 3 : density > 0.84 ? 2 : density > 0.64 && r() < 0.16 ? 1 : 0
-        // Consume the same random samples in every mode so splitting the
-        // forest out of the terrain can't move later rocks or peaks.
-        for (let j = 0; j < count; j++) {
-          const tx = Math.round(x + r() * 14 - 7),
-            ty = y + j * 5 - 3,
-            variant = r()
-          if (tree) tree(c, tx, ty, variant)
-          else if (forest === 'collect') trees.push({ x: tx, y: ty, variant })
+        // A few isolated trees on warm grassland and along river banks.
+        // In dense forest leave room for broad crowns between trunks.
+        const temperature = heat(pos.x, pos.y)
+        const roll = cover()
+        let count = 0
+        if (density > 0.84) count = roll < (density - 0.84) * 4 ? 2 : 1
+        else if (density > 0.64 || (bank < 44 && temperature > 0.24)) count = roll < 0.19 ? 1 : 0
+        else if (temperature > 0.56 && wet > 0.21 && roll < 0.035) count = 1
+        if (count && forest !== 'skip') {
+          const localHeat = temperature + 0.12 * n(col / 8 + 47, row / 8)
+          for (let j = 0; j < count; j++) {
+            const t: Tree = {
+              x: Math.round(x + grow() * 14 - 7),
+              y: Math.round(y - 6 + ((j + grow()) * 12) / count),
+              species: treeSpecies(localHeat, wet, bank, grow()),
+              variant: grow(),
+            }
+            if (tree) tree(c, t)
+            else trees.push(t)
+          }
         }
         if (compact) continue
         if (!count && r() < (wet < 0.35 ? 0.067 : 0.025)) {

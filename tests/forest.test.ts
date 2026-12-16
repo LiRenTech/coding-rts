@@ -2,9 +2,29 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Engine } from '../src/game/engine'
 import { cell, idx, Tile } from '../src/game/model'
+import { treeSpecies } from '../src/render/biomes'
 import { Forest } from '../src/render/forest'
 import { S } from '../src/render/ground'
+import { treeSize, type Tree } from '../src/render/trees'
 import { Viewport } from '../src/render/camera'
+
+test('cold woods mix pine and birch, while warm shores and dry grassland have distinct trees', () => {
+  const stand = (heat: number, wet: number, bank: number) =>
+    new Set(Array.from({ length: 100 }, (_, i) => treeSpecies(heat, wet, bank, i / 100)))
+  assert.deepEqual(stand(0.1, 0.8, 100), new Set(['pine', 'birch']))
+  assert.deepEqual(stand(0.5, 0.8, 100), new Set(['birch', 'oak']))
+  assert.ok(stand(0.5, 0.8, 20).has('willow'))
+  assert.equal(treeSpecies(0.9, 0.8, 20, 0.5), 'palm')
+  assert.equal(treeSpecies(0.9, 0.8, 100, 0.5), 'banyan')
+  assert.deepEqual(stand(0.9, 0.35, 100), new Set(['acacia']))
+})
+
+test('pine saplings and mature trees differ in both height and crown width', () => {
+  const sizes = Array.from({ length: 32 }, (_, i) => treeSize('pine', i / 32))
+  assert.equal(new Set(sizes.map((s) => s.height)).size, 8)
+  assert.ok(sizes.at(-1)!.height > 2 * sizes[0].height)
+  assert.ok(sizes.at(-1)!.radius > 2 * sizes[0].radius)
+})
 
 function grove() {
   const game = new Engine({
@@ -14,7 +34,12 @@ function grove() {
   })
   // A site straddling two chunk boundaries, away from the starting bases.
   const site = cell(idx(96, 80))
-  const tree = (x: number, y: number) => ({ x: site.x * S + x, y: site.y * S + y, variant: 0.5 })
+  const tree = (x: number, y: number): Tree => ({
+    x: site.x * S + x,
+    y: site.y * S + y,
+    species: 'pine',
+    variant: 0.5,
+  })
   const inside = [tree(-23, -19), tree(0, 0), tree(20, 20), tree(25, -10), tree(-15, 37)]
   const outside = [tree(-35, 0), tree(0, -30), tree(0, 46), tree(40, 10)]
   const forest = new Forest()
@@ -44,6 +69,19 @@ test('only an accepted order clears the footprint, including crowns crossing chu
   assert.equal(forest.reveal(id, 3), 1)
   forest.sync(state, true)
   assert.equal(forest.reveal(id, 0), 1)
+})
+
+test('a tall pine and a broad oak overhang the site while nearby saplings stay standing', () => {
+  const { game, site, order, forest } = grove()
+  const x = site.x * S,
+    y = site.y * S
+  const pine: Tree = { x, y: y + 49, species: 'pine', variant: 0.95 }
+  const oak: Tree = { x: x - 33, y, species: 'oak', variant: 0.95 }
+  forest.reset([pine, oak, { ...pine, x: x + 10, variant: 0 }, { ...oak, y: y + 10, variant: 0 }])
+  game.order(0, order)
+  forest.sync(game.state)
+  const id = game.state.entities.at(-1)!.id
+  assert.deepEqual(new Set(forest.clearing(id)?.trees), new Set([oak, pine]))
 })
 
 test('cleared ground survives destruction, late snapshots and rebuilding but resets for a fresh match', () => {

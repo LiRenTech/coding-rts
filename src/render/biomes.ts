@@ -2,7 +2,7 @@ import { clamp } from '../game/model'
 import { noise, stream } from '../game/random'
 
 // Each row runs from cool to hot. Increasing rainfall replaces bare ground
-// with steppe, grass, then evergreen forest. Store the shaded colours in the
+// with steppe, grass, then forest. Store the shaded colours in the
 // same byte order as ImageData so painting a pixel is a single table lookup.
 const gradient = [
   [0x99969e, 0xe2ab5c],
@@ -65,3 +65,20 @@ export function soil(moisture: number, temperature: number, shade: number) {
   const heat = clamp(Math.round(temperature * 31), 0, 31)
   return palette[(wet * 32 + heat) * 8 + shade]
 }
+
+// Neighbouring trees share a climate, with mixed stands at the transitions.
+// Bank distance is measured in native terrain pixels, even in the overview.
+export function treeSpecies(heat: number, wet: number, bank: number, roll: number) {
+  if (heat < 0.38 && roll < clamp((0.38 - heat) * 3.6, 0, 0.88)) return 'pine'
+  if (heat < 0.24) return 'birch'
+  if (heat > 0.68) {
+    if (bank < 50 && roll < 0.84) return 'palm'
+    if (wet < 0.61) return 'acacia'
+    return roll < 0.28 ? 'palm' : 'banyan'
+  }
+  if (bank < 54 && wet > 0.45 && roll > 0.27) return 'willow'
+  if (heat > 0.56 && wet < 0.51) return 'acacia'
+  return roll < (0.56 - heat) * 2.8 ? 'birch' : 'oak'
+}
+
+export type Species = ReturnType<typeof treeSpecies>
