@@ -82,7 +82,7 @@ export function useSimulation(config: Config, suspended: boolean) {
       gameAudio.play('build', { point: state.entities.find((e) => e.id === id) })
     } else if (order.type !== 'build' && order.type !== 'cancelBuild') {
       const point =
-        order.type === 'attack' || order.type === 'assist'
+        'target' in order
           ? state.entities.find((e) => e.id === order.target)
           : order.type === 'stop'
             ? undefined

@@ -247,6 +247,22 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole', leftTrack =
       shape(dk, 11, -32, 17, -32, 22, -30, 27, -30, 27, -22, 22, -22, 17, -24, 11, -24)
       shape(paint, 11, -32, 17, -32, 22, -30, 27, -30, 27, -24, 22, -24, 17, -26, 11, -26)
       b(11, -32, 6, 1, hi)
+    } else if (kind === 'repairTower') {
+      for (const side of [-19, 10]) {
+        panel(side, -12, 9, 26, mid, dk, hi)
+        panel(side + 1, -15, 7, 10, paint, dark, light)
+        for (const vent of [1, 4, 7]) b(side + 2, vent, 5, 2, dark)
+      }
+      panel(-11, -9, 22, 21, dark, ink, steel)
+      panel(-9, -8, 18, 17, paint, dk, hi)
+      b(-6, 4, 12, 4)
+      for (const lamp of [-5, -1, 3]) b(lamp, 5, 2, 2, '#75f7be')
+      panel(-13, -23, 26, 23, paint, dk, hi)
+      housing(-10, -21, 20, 19, '#183e41', dark)
+      b(-3, -19, 6, 15, '#63e9b0')
+      b(-8, -14, 16, 5, '#63e9b0')
+      b(-2, -18, 4, 12, '#dcffe5')
+      b(-7, -13, 14, 3, '#dcffe5')
     } else if (factory) {
       panel(-18, -13, 36, 24, steel, ink, light)
       if (kind === 'airfield') {
@@ -468,6 +484,15 @@ function unitArt(kind: Kind, pen: ReturnType<typeof sprite>, leftTrack: number, 
         pair(1, 1, 13, 5)
         pair(2, 2, 11, 3, white)
         pair(10, 2, 3, 3, '#d56851')
+      } else if (kind === 'heavy') {
+        b(0, -3, 17, 6)
+        b(1, -2, 15, 4, steel)
+        b(1, -2, 15, 1, light)
+        b(1, 1, 15, 1, dark)
+        b(12, -4, 5, 8)
+        b(13, -3, 3, 6, dark)
+        b(13, -3, 3, 4, steel)
+        b(13, -3, 3, 1, light)
       } else {
         for (const y of kind === 'tank' ? [0] : [-2, 2]) {
           b(0, y - 2, 17, 4)
@@ -529,6 +554,13 @@ export function strategicIcon(k: Kind, p: number) {
     case 'mine':
       shape([-12, 0, 0, -12, 12, 0, 0, 12], '#e4b657')
       rect(c, '#fff6b5', -5, -5, 7, 5)
+      break
+    case 'repairTower':
+      shape([-12, -12, 12, -12, 12, 12, -12, 12])
+      rect(c, ink, -9, -4, 18, 8)
+      rect(c, ink, -4, -9, 8, 18)
+      rect(c, '#87ffca', -7, -2, 14, 4)
+      rect(c, '#87ffca', -2, -7, 4, 14)
       break
     case 'factory':
     case 'airfield':

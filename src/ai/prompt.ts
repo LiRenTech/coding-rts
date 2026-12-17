@@ -44,7 +44,7 @@ ${strategy.trim() || defaultStrategy}
 state 仅有以下成员
 ${fields(stateFields)}
 
-Entity 是 units 和 enemies 中的单个对象
+Entity 是 units、allies 和 enemies 中的单个对象
 ${fields(entityFields)}
 
 state.defs[kind] 属性

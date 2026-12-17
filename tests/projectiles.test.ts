@@ -118,6 +118,15 @@ test('three distinct rounds share one turret cooldown and its catalog damage', (
   assert.equal(target.hp, defs.mine.hp - defs.turret.damage)
 })
 
+test('successive heavy tank shells leave the same centered barrel', () => {
+  const source = unit(4, 'heavy', 10, 10, 0)
+  const target = unit(10, 'mine', 15)
+  for (const sequence of [0, 1]) {
+    const { start } = launch(sequence + 1, 0, source, target, sequence, 0)
+    assert.deepEqual(start, { x: source.x + profiles.heavy.muzzle, y: source.y })
+  }
+})
+
 test('all three compact towers launch from distinct muzzle ports inside their two-tile footprint', () => {
   for (const [kind, count] of [
     ['turret', 3],

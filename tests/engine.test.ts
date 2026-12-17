@@ -463,7 +463,10 @@ test('all new buildings have 1 HP until their last construction tick, unlike sta
   state.players[0].gold = 10000
   const home = map.starts[0]
   const sites = structures.map((kind, index) => {
-    const site = { x: home.x - 10 + 3 * index + (kind === 'hq' ? 1 : 0), y: home.y - 6 }
+    const site = {
+      x: home.x - 10 + 3 * index + (kind === 'hq' ? 1 : 0),
+      y: home.y + (kind === 'repairTower' ? defs.repairTower.range : -6),
+    }
     const worker = addWorker(engine, site.x, site.y + 2)
     map.tiles[idx(site.x, site.y)] = kind === 'port' ? Tile.Water : Tile.Land
     engine.order(0, { type: 'build', id: worker.id, kind, ...site })

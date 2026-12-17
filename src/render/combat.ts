@@ -91,6 +91,7 @@ function projectile(c: Pen, p: Projectile, size: number, age: number, color: num
     bar(-length, -0.75, length, 1.5, '#bfffff')
     bar(-5, -1.5, 7, 3, '#fff')
   } else if (style === 'tracer') {
+    if (p.kind === 'turret') c.scale(1, 0.5)
     bar(-16 * tail, -1.4, 16 * tail, 2.8, '#e961168c')
     bar(-9 * tail, -1, 9 * tail, 2, '#ffb32a')
     bar(-3, -1.5, 5, 3, '#fff9ac')

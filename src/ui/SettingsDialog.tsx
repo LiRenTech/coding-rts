@@ -78,6 +78,20 @@ export function SettingsDialog({
             )
           })}
         </div>
+        <label className="selection-priority">
+          <span>
+            <strong id="prefer-units-label">优先选中单位</strong>
+            <small id="prefer-units-hint">同时框选单位和建筑时，只选中单位。</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-labelledby="prefer-units-label"
+            aria-describedby="prefer-units-hint"
+            checked={rules.preferUnits}
+            onChange={(event) => change({ ...rules, preferUnits: event.target.checked })}
+          />
+        </label>
       </div>
       <footer className="settings-actions">
         <button className="subtle" onClick={() => change(defaultSelection)}>

@@ -36,10 +36,22 @@ export function drawGoals(
   for (const key in goals) {
     const id = Number(key)
     const goal = goals[id]
-    if (!goal || (goal.type !== 'build' && !selected.has(id))) continue
+    if (!goal || (goal.type !== 'build' && goal.type !== 'repair' && !selected.has(id))) continue
     const piece = pieces.get(id)
     if (!piece) continue
     const target = goal.type === 'move' ? undefined : pieces.get(goal.target)
+    if (goal.type === 'repair') {
+      if (!target) continue
+      const focused = selected.has(id) || selected.has(goal.target)
+      if (goal.active) {
+        const source = positionAt(piece, blend)
+        source.y -= 0.6
+        const contact = positionAt(target, blend)
+        drawConstructionLink(c, view, { source, contact }, time / TICKS_PER_SECOND, focused, true)
+        continue
+      }
+      if (!focused) continue
+    }
     if (goal.type === 'build') {
       if (!target?.to.buildRemaining) continue
       const focused = selected.has(id) || selected.has(goal.target)
@@ -59,7 +71,14 @@ export function drawGoals(
       dy = b.y - a.y,
       length = Math.hypot(dx, dy)
     if (length < 2) continue
-    const color = goal.type === 'build' ? '#ffd15a' : target ? '#ff7966' : '#cdff72'
+    const color =
+      goal.type === 'repair'
+        ? '#65f7b4'
+        : goal.type === 'build'
+          ? '#ffd15a'
+          : target
+            ? '#ff7966'
+            : '#cdff72'
     const radius = target
       ? Math.max(7, view.size * (isTower(target.to.kind) ? 1.15 : building(target.to.kind) ? 1.8 : 0.97))
       : clamp(view.size * 0.25, 4, 7)

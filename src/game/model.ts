@@ -144,8 +144,9 @@ export type State = {
   winner: number | null
   notice: string
 }
-// The UI receives visible order lines. Scripts only get their own destination flags and build targets.
-export type Goal = { type: 'move'; dest: number } | { type: 'attack' | 'build'; target: number }
+export type RepairGoal = { type: 'repair'; target: number; manual: boolean; active: boolean }
+export type Goal =
+  { type: 'move'; dest: number } | { type: 'attack' | 'build'; target: number } | RepairGoal
 // Planned buildings are visible only to the manual player. They do not exist
 // in the simulation until funded. Their IDs stay stable when work starts.
 export type Blueprint = Point & { id: number; kind: Kind }
@@ -160,6 +161,7 @@ export type Order =
   | (Selection & Point & { type: 'build'; kind: Kind; end?: Point })
   | { type: 'cancelBuild'; ids: number[]; target: number }
   | { type: 'assist'; ids: number[]; target: number }
+  | (Selection & { type: 'repair'; target: number | null })
   | ({ type: 'train'; kind: Kind } & ({ id: number; count?: number } | { ids: number[] }))
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'move' | 'advance'; ids: number[]; x: number; y: number }

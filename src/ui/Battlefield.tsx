@@ -73,6 +73,13 @@ export function Battlefield(props: Props) {
     : state.notice
   const sidebarLabel = props.sidebarOpen ? '折叠侧栏' : '展开侧栏'
   const manual = live && !config.watch && state.players[0].alive
+  const repairTower =
+    manual &&
+    selected.length === 1 &&
+    state.entities.find(
+      (unit) =>
+        unit.id === selected[0] && unit.p === 0 && unit.kind === 'repairTower' && !unit.buildRemaining,
+    )
   useImperativeHandle(props.ref, () => ({
     focus(p) {
       view.current?.focus(p)
@@ -232,13 +239,17 @@ export function Battlefield(props: Props) {
   }
   function command(pos: Point, advance: boolean) {
     if (!manual || !inside(pos.x, pos.y) || !selected.length) return
+    const hit = pick(pos)
+    if (repairTower) {
+      send({ type: 'repair', id: repairTower.id, target: hit?.id ?? null })
+      return
+    }
     const selection = new Set(selected)
     const ids = state.entities
       .filter((u) => u.p === 0 && !building(u.kind) && selection.has(u.id))
       .map((u) => u.id)
     if (!ids.length) return
-    const v = view.current!,
-      hit = pick(pos)
+    const v = view.current!
     const attack = hit && areEnemies(config, 0, hit.p)
     if (attack) send({ type: 'attack', ids, target: hit.id })
     else if (hit && hit.p === 0 && hit.buildRemaining && props.builders.length)
@@ -296,7 +307,9 @@ export function Battlefield(props: Props) {
       a.touch &&
       manual &&
       selected.length &&
-      (!hit || hit.p !== 0 || (hit.buildRemaining && props.builders.length))
+      (repairTower
+        ? hit && hit !== repairTower && (hit.buildRemaining || hit.hp < defs[hit.kind].hp)
+        : !hit || hit.p !== 0 || (hit.buildRemaining && props.builders.length))
     ) {
       command(pos, true)
       return

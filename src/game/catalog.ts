@@ -12,6 +12,7 @@ type Definition = {
   income: number // gold per second
   layer: Layer
   footprint?: number // side length of a square building, in tiles
+  repairPerSecond?: number
   target: 'none' | 'all' | 'surface' | 'air' | 'sea'
 }
 
@@ -43,6 +44,15 @@ export const defs = {
   factory: { ...structure, name: '陆军工厂', cost: 300, hp: 650, seconds: 6 },
   airfield: { ...structure, name: '空军工厂', cost: 480, hp: 580, seconds: 9 },
   port: { ...structure, name: '海军工厂', cost: 340, hp: 580, seconds: 8 },
+  repairTower: {
+    ...structure,
+    name: '维修塔楼',
+    cost: 300,
+    hp: 500,
+    seconds: 8,
+    range: 9,
+    repairPerSecond: 20,
+  },
   turret: {
     ...tower,
     name: '机枪炮塔',
@@ -219,4 +229,14 @@ export const production: Partial<Record<Kind, Kind[]>> = {
   airfield: ['heli', 'bomber', 'jet'],
   port: ['ship', 'cruiser', 'sub', 'builderShip'],
 }
-export const structures: Kind[] = ['mine', 'factory', 'airfield', 'port', 'turret', 'cannon', 'aa', 'hq']
+export const structures: Kind[] = [
+  'mine',
+  'factory',
+  'airfield',
+  'port',
+  'turret',
+  'cannon',
+  'aa',
+  'repairTower',
+  'hq',
+]

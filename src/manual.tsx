@@ -343,6 +343,8 @@ function Catalog() {
                   {d.income > 0 && `每秒 +${d.income} 金币`}
                   {production[kind] && (d.income ? ' · ' : '') + '生产 ' + production[kind].join('、')}
                   {kind === 'hq' && ' · 自动狙击'}
+                  {kind === 'repairTower' &&
+                    `半径 ${d.range} 格 · 每秒维修 ${defs.repairTower.repairPerSecond} 生命或协助施工`}
                   {d.damage > 0 && `${targets[d.target]} · 射程 ${d.range} 格`}
                 </td>
               </tr>

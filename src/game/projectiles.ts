@@ -41,7 +41,7 @@ export const profiles: Record<Attacker, Profile> = {
     ports: [-6.5, 6.5, -9.5, 9.5, -3.5, 3.5].map((x) => x / 16),
   },
   tank: { style: 'shell', speed: 17, splash: 0, muzzle: 1 },
-  heavy: { style: 'shell', speed: 15, splash: 1.35, muzzle: 1.1, ports: [-0.13, 0.13] },
+  heavy: { style: 'shell', speed: 15, splash: 1.35, muzzle: 1.1 },
   heli: { style: 'tracer', speed: 24, splash: 0, muzzle: 0.96 },
   bomber: { style: 'rocket', speed: 14, splash: 1.9, muzzle: 0.4, ports: [-0.48, 0.48] },
   jet: { style: 'rocket', speed: 21, splash: 0, muzzle: 0.93 },

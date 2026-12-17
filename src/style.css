@@ -841,8 +841,10 @@ footer svg {
   flex: 1;
   padding: 0;
 }
+.quick,
+.match .side-body > h2,
 .scoreboard {
-  margin: 20px 0;
+  margin-bottom: 20px;
 }
 .score-row {
   display: grid;
@@ -2016,6 +2018,49 @@ dialog:has(.selection-settings) {
   text-align: center;
   margin-top: 9px;
   font-size: 0.8rem;
+}
+.selection-priority {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 0.93rem;
+  cursor: pointer;
+}
+.selection-priority small {
+  display: block;
+  margin-top: 4px;
+  color: #aebdcb;
+  font-size: 0.86rem;
+}
+.selection-priority input {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  width: 42px;
+  padding: 3px;
+  border-radius: 12px;
+  background: #465566;
+  cursor: pointer;
+}
+.selection-priority input::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 0.14s;
+}
+.selection-priority input:checked {
+  background: var(--lime);
+}
+.selection-priority input:checked::before {
+  transform: translateX(18px);
+  background: var(--bg);
 }
 .settings-actions {
   justify-content: space-between;

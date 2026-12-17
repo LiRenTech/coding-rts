@@ -1,8 +1,12 @@
 import { clamp, type Point } from '../game/model'
 
 export type SelectionMode = 'intersect' | 'contain'
-export type SelectionRules = { right: SelectionMode; left: SelectionMode }
-export const defaultSelection: SelectionRules = { right: 'intersect', left: 'contain' }
+export type SelectionRules = { right: SelectionMode; left: SelectionMode; preferUnits: boolean }
+export const defaultSelection: SelectionRules = {
+  right: 'intersect',
+  left: 'contain',
+  preferUnits: false,
+}
 
 export class SelectionDrag {
   end: Point
@@ -36,9 +40,10 @@ export class SelectionDrag {
     return square ? Math.max(Math.abs(dx), Math.abs(dy)) <= half : dx * dx + dy * dy <= half * half
   }
 
-  update(hits: number[]) {
+  update(hits: number[], unitHits: number[]) {
+    const ids = this.rules.preferUnits && unitHits.length ? unitHits : hits
     // Shift adds to the pre-drag selection, never to the previous frame's hits.
-    const next = this.additive ? [...new Set([...this.initial, ...hits])] : hits
+    const next = this.additive ? [...new Set([...this.initial, ...ids])] : ids
     if (next.length === this.current.length && next.every((id, i) => id === this.current[i])) return
     this.current = next
     this.select(next)

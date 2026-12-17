@@ -76,11 +76,11 @@ const selectionKey = storage + '.selection'
 function loadSelection(): SelectionRules {
   try {
     const saved = JSON.parse(localStorage.getItem(selectionKey) ?? 'null')
-    const mode = (direction: keyof SelectionRules) => {
+    const mode = (direction: 'right' | 'left') => {
       const value = saved?.[direction]
       return value === 'contain' || value === 'intersect' ? value : defaultSelection[direction]
     }
-    return { right: mode('right'), left: mode('left') }
+    return { right: mode('right'), left: mode('left'), preferUnits: saved?.preferUnits === true }
   } catch {
     return defaultSelection
   }

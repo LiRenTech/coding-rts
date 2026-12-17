@@ -44,6 +44,8 @@ test('the copy-ready prompt includes the live catalogue, production rules and bo
     'build',
     'build',
     'move',
+    'repair',
+    'repair',
     'stop',
     'train',
     'train',

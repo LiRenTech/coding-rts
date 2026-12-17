@@ -9,6 +9,7 @@ import {
   Flag,
   ChevronRight,
   Hammer,
+  Wrench,
   X,
 } from 'lucide-react'
 import { defs, production, building, isBuilder, structures, type Kind } from '../game/catalog'
@@ -142,13 +143,20 @@ export function Match({
   const percent = single ? Math.floor(buildProgress(single) * 100) : 0
   const goal = single && state.goals[single.id]
   const job = goal?.type === 'build' && state.entities.find((e) => e.id === goal.target)
+  const repair = goal?.type === 'repair' ? goal : undefined
+  const recipient = repair && state.entities.find((unit) => unit.id === repair.target)
   const crew = single?.buildRemaining
     ? state.entities.filter((e) => {
         const task = state.goals[e.id]
         return task?.type === 'build' && task.target === single.id
       })
     : []
-  const working = single ? crew.filter((e) => distance(e, single) <= BUILD_RANGE).length : 0
+  const helpers = single?.buildRemaining
+    ? Object.values(state.goals).filter(
+        (task) => task?.type === 'repair' && task.active && task.target === single.id,
+      ).length
+    : 0
+  const working = single ? crew.filter((e) => distance(e, single) <= BUILD_RANGE).length + helpers : 0
   const range = single && visibleTowerRange(config, single)
   const groups = new Map<Kind, Entity[]>()
   for (const unit of units) {
@@ -207,7 +215,9 @@ export function Match({
             ? '这张地图没有水域，无法建造海军工厂'
             : !train && gold < cost
               ? '可先规划，金币足够时自动开工'
-              : undefined
+              : kind === 'repairTower'
+                ? `半径 ${defs.repairTower.range} 格 · 每秒维修 ${defs.repairTower.repairPerSecond} 生命或协助一处施工`
+                : undefined
         }
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)
@@ -260,22 +270,23 @@ export function Match({
         ) : (
           <h2>{config.watch ? '战场观测' : '已被淘汰 · 观战中'}</h2>
         )}
-        <section className="scoreboard">
-          <div className="score-row labels">
-            <span>玩家 / 阵营</span>
-            <span>金币</span>
-            <span>部队</span>
-            <span>击毁</span>
-          </div>
-          {config.slots.map((slot, p) => {
-            const pl = state.players[p]
-            return (
-              <div key={p}>
+        {config.watch && (
+          <section className="scoreboard">
+            <div className="score-row labels">
+              <span>玩家 / 阵营</span>
+              <span>金币</span>
+              <span>部队</span>
+              <span>击毁</span>
+            </div>
+            {config.slots.map((slot, p) => {
+              const pl = state.players[p]
+              return (
                 <button
+                  key={p}
                   className={'score-row ' + (pl.alive ? '' : 'out')}
                   disabled={!pl.alive}
                   title={
-                    (!config.watch && !p ? '你' : controllers[slot.controller]) +
+                    controllers[slot.controller] +
                     ' · 定位' +
                     (rows[p].base ? defs[rows[p].base.kind].name : '部队')
                   }
@@ -296,15 +307,17 @@ export function Match({
                   )}
                   <span>{pl.kills}</span>
                 </button>
-                {pl.error && (
-                  <div className="script-error">
-                    {playerName(slot, p)} 脚本已停止 · {pl.error}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </section>
+              )
+            })}
+          </section>
+        )}
+        {state.players.map((player, index) =>
+          player.error ? (
+            <div className="script-error" key={index}>
+              {playerName(config.slots[index], index)} 脚本已停止 · {player.error}
+            </div>
+          ) : null,
+        )}
         {single ? (
           <div className="detail">
             <img src={icon(single.kind, config.slots[single.p].color)} alt="" />
@@ -388,7 +401,38 @@ export function Match({
         {manual && armySelection.length > 0 && (
           <BuildQueues state={state} units={armySelection} config={config} focus={focus} send={send} />
         )}
-        {manual && factory ? (
+        {single?.kind === 'repairTower' &&
+        !single.buildRemaining &&
+        canSeeIndicators(config, single.p) ? (
+          <section className="items">
+            <h3>
+              {repair?.manual ? '指定目标' : '自动维修'}
+              <small>每秒 +{defs.repairTower.repairPerSecond} 生命 · 施工 +1 人</small>
+            </h3>
+            <p className="batch-hint">
+              {recipient ? (
+                <>
+                  {recipient.buildRemaining ? (repair.active ? '协助施工' : '等待施工') : '维修'} ·{' '}
+                  {playerName(config.slots[recipient.p], recipient.p)} {defs[recipient.kind].name} ·{' '}
+                  {recipient.buildRemaining
+                    ? `${Math.floor(buildProgress(recipient) * 100)}%`
+                    : `${recipient.hp} / ${defs[recipient.kind].hp}`}
+                </>
+              ) : (
+                '等待范围内的工地或受损目标'
+              )}
+            </p>
+            {manual && repair?.manual && (
+              <button
+                className="secondary stop"
+                onClick={() => send({ type: 'repair', id: single.id, target: null })}
+              >
+                <Wrench />
+                恢复自动维修
+              </button>
+            )}
+          </section>
+        ) : manual && factory ? (
           <section className="items">
             <h3>
               生产部队
@@ -472,9 +516,11 @@ export function Match({
         )}
         <p className="help-text">
           <MousePointer2 size={16} />
-          {manual
-            ? '左键框选，右键点击移动或攻击。中键或右键拖动平移。'
-            : '左键选择或框选建筑和部队，中键或右键拖动平移。滚轮缩放。'}
+          {manual && single?.p === 0 && single.kind === 'repairTower' && !single.buildRemaining
+            ? '右键指定工地或受损目标，触屏直接点按。可以指定敌方目标。右键空地恢复自动维修。'
+            : manual
+              ? '左键框选，右键点击移动或攻击。中键或右键拖动平移。'
+              : '左键选择或框选建筑和部队，中键或右键拖动平移。滚轮缩放。'}
         </p>
       </div>
       <div className="side-footer">

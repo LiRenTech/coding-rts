@@ -104,18 +104,31 @@ export async function sandbox(source: string, wasmLocation?: string) {
         defs,
         units: entities
           .filter((u) => u.p === me)
-          .map((u) => ({
-            ...u,
-            building: building(u.kind),
-            hasDestination: engine.hasDestination(u.id),
-            buildTarget: engine.buildTarget(u.id),
-          })),
+          .map((u) => {
+            const unit = {
+              ...u,
+              building: building(u.kind),
+              hasDestination: engine.hasDestination(u.id),
+              buildTarget: engine.buildTarget(u.id),
+            }
+            if (u.kind !== 'repairTower') return unit
+            const goal = engine.repairGoal(u.id)
+            return {
+              ...unit,
+              repairTarget: goal?.target ?? null,
+              repairManual: goal?.manual ?? false,
+              repairActive: goal?.active ?? false,
+            }
+          }),
         enemies: entities
           .filter((u) => engine.isEnemy(me, u.p))
           .map((u) => ({
             ...u,
             building: building(u.kind),
           })),
+        allies: entities
+          .filter((unit) => unit.p !== me && !engine.isEnemy(me, unit.p))
+          .map((unit) => ({ ...unit, building: building(unit.kind) })),
       }
       const input = vm.newString(JSON.stringify(data))
       let raw: string

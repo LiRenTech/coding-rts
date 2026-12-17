@@ -14,13 +14,14 @@ import { scriptLimits as limits } from './limits'
 type Field = [key: string, type: string, meaning: string]
 
 export const victoryRules =
-  '玩家失去所有大本营、陆海空工厂和可移动单位后才会被淘汰。在建的大本营和工厂也算，建造者和建造船也算。只剩金矿或防御塔时会被淘汰。最后存活的阵营获胜，所有阵营同时出局则为平局。'
+  '玩家失去所有大本营、陆海空工厂和可移动单位后才会被淘汰。在建的大本营和工厂也算，建造者和建造船也算。只剩金矿、防御塔或维修塔楼时会被淘汰。最后存活的阵营获胜，所有阵营同时出局则为平局。'
 
 export const stateFields: Field[] = [
   ['time', 'number', '已过的游戏秒数。开局为 0，下一次调用为 1，依此类推。'],
   ['me', 'number', '自己的玩家编号，从 0 开始。P1 对应 0，P2 对应 1。'],
   ['gold', 'number', '当前可用金币。建造和生产在指令执行时立即扣费。'],
   ['units', 'Entity[]', '自己的全部建筑和部队，不含盟友。'],
+  ['allies', 'Entity[]', '盟友的全部建筑和部队，不含自己。可作为维修目标，不能直接指挥。'],
   ['enemies', 'Entity[]', '全图所有敌方玩家的建筑和部队，不含盟友。'],
   ['width, height', 'number', `地图宽、高，分别为 ${W}、${H} 格。`],
   [
@@ -54,13 +55,17 @@ export const entityFields: Field[] = [
     '仅己方提供。赶路或施工时为目标工地的 id，空闲或没有建造任务时为 null。',
   ],
   ['hasDestination', 'boolean', '仅己方提供。表示是否还有移动目的地，不能用它判断是否正在交战。'],
+  ['repairTarget', 'number | null', '仅己方维修塔楼提供。当前目标的 id，空闲时为 null。'],
+  ['repairManual', 'boolean', '仅己方维修塔楼提供。目标由 repair 指令指定时为 true。'],
+  ['repairActive', 'boolean', '仅己方维修塔楼提供。实际维修或加速施工时为 true，等待开工时为 false。'],
 ]
 
 export const defFields: Field[] = [
   ['name, cost, hp', 'string, number, number', '中文名称、金币价格、最大生命值。'],
   ['layer', 'string', 'building 建筑、land 陆军、air 空军、sea 海军。'],
   ['footprint', 'number', '建筑占地的边长，单位为格。仅建筑提供。'],
-  ['speed, range', 'number', '移动速度（格/秒）、射程（格）。'],
+  ['speed, range', 'number', '移动速度（格/秒）、射程或维修半径（格）。'],
+  ['repairPerSecond', 'number', '仅 repairTower 提供。每秒恢复的生命值。'],
   [
     'damage, cooldown',
     'number',
@@ -94,6 +99,14 @@ export const commands: { title: string; help: string; examples: Order[] }[] = [
     examples: [{ type: 'assist', ids: [9], target: 12 }],
   },
   {
+    title: '指定维修或施工目标',
+    help: '用 id 指定一座已完工的己方维修塔楼，或用 ids 指定多座。target 是范围内受损建筑、部队或工地的 id，允许指定敌方，不能指定自身。传 null 恢复自动。无效目标不会打断现有任务。',
+    examples: [
+      { type: 'repair', id: 13, target: 12 },
+      { type: 'repair', id: 13, target: null },
+    ],
+  },
+  {
     title: '移动',
     help: '赶往指定位置，途中不主动交战。适合撤退或重新集结。',
     examples: [{ type: 'move', ids: [4, 5], x: 32, y: 24 }],
@@ -119,10 +132,12 @@ export const buildingKinds = (Object.keys(defs) as Kind[]).filter(building)
 export const factories = Object.keys(production) as Kind[]
 
 export const buildRules = [
-  '地图左上角为原点，x 向右、y 向下。坐标满足 0 ≤ x < width、0 ≤ y < height。炮塔占 2×2 格，中心取最近的网格交点。大本营占 5×5 格，金矿和工厂占 3×3 格，中心取所在格的中心。',
+  '地图左上角为原点，x 向右、y 向下。坐标满足 0 ≤ x < width、0 ≤ y < height。炮塔占 2×2 格，中心取最近的网格交点。大本营占 5×5 格，金矿、维修塔楼和工厂占 3×3 格，中心取所在格的中心。',
   `开局有 1 名建造者 builder。大本营和陆军工厂可生产 builder，海军工厂可生产建造船 builderShip。两者都不能攻击，都能建造全部建筑，包括大本营。允许在施工范围外放置工地，建造单位自动赶到距建筑中心 ${BUILD_RANGE} 格内才开始施工。所有指定单位都无法到达施工范围时，指令无效且不扣费。`,
   '每个建造单位同时只能负责一处工地。多人协作时速度相加，两人同时施工用时减半。移动、停止、改派或被摧毁会中断该单位的施工，没人施工时保留进度。用 buildTarget 判断任务，避免中途改派。',
-  '海军工厂 port 的中心格必须是水面。大本营、金矿和其他工厂的中心格必须是平地。三种炮塔的四格都必须是平地。建筑数量不限。',
+  `维修塔楼 repairTower 的作用半径为 ${defs.repairTower.range} 格（按中心计算，含边界）。每次只服务一个目标，每秒恢复 ${defs.repairTower.repairPerSecond} 点生命，或为有人施工的工地增加一名建造者的速度。多塔可叠加。指定暂停的工地时会等待复工。`,
+  '维修塔楼空闲时自动选择己方和盟友的施工中工地，其次选择剩余生命比例最低的受损目标。敌方只能通过 repair 指令指定。目标修满、完工、被摧毁或离开范围后恢复自动。',
+  '海军工厂 port 的中心格必须是水面。大本营、金矿、维修塔楼和其他工厂的中心格必须是平地。三种炮塔的四格都必须是平地。建筑数量不限。',
   '开局建筑已完工。新工地立即扣费并占地。建造中只有 1 点生命，受到伤害即被摧毁，不退金币。工地不产金、不攻击，也不能接收生产指令。',
   '统计已有建筑时要计入工地，避免重复建造。计算收入、可用工厂和防御能力时只统计 buildRemaining === 0 的建筑。',
   `大本营每秒产 ${defs.hq.income} 金币。单人施工时，金矿建造耗时 ${defs.mine.seconds} 秒，从完工后的下一次整秒结算起，每座每秒产 ${defs.mine.income} 金币。`,

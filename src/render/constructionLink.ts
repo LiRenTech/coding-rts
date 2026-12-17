@@ -33,6 +33,7 @@ export function drawConstructionLink(
   link: ReturnType<typeof constructionLink>,
   phase: number,
   focused: boolean,
+  repair = false,
 ) {
   const a = view.screen(link.source),
     b = view.screen(link.contact)
@@ -56,10 +57,10 @@ export function drawConstructionLink(
   c.moveTo(0, 0)
   c.lineTo(length, 0)
   c.lineWidth = 3.6 * s
-  c.strokeStyle = '#372815b8'
+  c.strokeStyle = repair ? '#0b3b35b8' : '#372815b8'
   c.stroke()
   c.lineWidth = 1.55 * s
-  c.strokeStyle = '#ffc65c'
+  c.strokeStyle = repair ? '#65f7b4' : '#ffc65c'
   c.stroke()
   // A short train of bright pulses travels from the tool to the work face.
   // At overview scale keep the connection, but omit the tiny moving details.
@@ -71,7 +72,7 @@ export function drawConstructionLink(
       const x = t * length
       const r = Math.min(3 * s, x / 2, (length - x) / 2)
       if (r < 0.5) continue
-      c.fillStyle = '#ffad32aa'
+      c.fillStyle = repair ? '#29e7a6aa' : '#ffad32aa'
       c.fillRect(Math.max(0, x - 4 * r), -r * 0.7, Math.min(x, 4 * r), 1.4 * r)
       c.fillStyle = '#fff9d2'
       c.beginPath()
@@ -88,11 +89,11 @@ export function drawConstructionLink(
   if (size >= 9) {
     c.scale(s, s)
     const halo = c.createRadialGradient(0, 0, 0, 0, 0, 9 * flare)
-    halo.addColorStop(0, '#ffde76ef')
-    halo.addColorStop(1, '#ff9f1800')
+    halo.addColorStop(0, repair ? '#8bffdaef' : '#ffde76ef')
+    halo.addColorStop(1, repair ? '#29e7a600' : '#ff9f1800')
     c.fillStyle = halo
     c.fillRect(-12, -12, 24, 24)
-    c.fillStyle = '#ffe483'
+    c.fillStyle = repair ? '#9bffcf' : '#ffe483'
     c.fillRect(-5 * flare, -0.75, 10 * flare, 1.5)
     c.fillRect(-0.75, -5 * flare, 1.5, 10 * flare)
     for (let i = 0; i < 3; i++) {

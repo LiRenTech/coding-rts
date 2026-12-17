@@ -2,6 +2,7 @@ import { angularDelta, turn, rotatingTop } from './angles'
 import { Paths, neighbors, pathsFor, type Route } from './pathfinding'
 import { firingPositions, formation } from './formation'
 import { planBuild, planRow } from './construction'
+import { autoRepairTarget, repairError } from './repair'
 import { advance, armed, launch, profiles, validTarget } from './projectiles'
 import { createEntity, createScenario } from './scenario'
 import { defs, building, buildingHalfSize, production, type Kind } from './catalog'
@@ -27,12 +28,14 @@ import {
   type Config,
   type Entity,
   type Order,
+  type RepairGoal,
   type Terrain,
 } from './model'
 
 type SquadOrder = Point & { routes: Map<number, Route> }
 type Task = {
   site?: Entity
+  repair?: { target: Entity; manual: boolean; active: boolean }
   pending?: number[]
   dest?: number
   via?: number
@@ -94,6 +97,11 @@ export class Engine {
     for (const e of this.state.entities) {
       if (!canSeeIndicators(this.config, e.p)) continue
       const task = this.tasks.get(e.id)!
+      if (e.kind === 'repairTower') {
+        const goal = this.repairGoal(e.id)
+        if (goal) goals[e.id] = goal
+        continue
+      }
       if (task.pending?.length || task.site) {
         buildQueues[e.id] = this.buildOrder(task)
       }
@@ -116,6 +124,11 @@ export class Engine {
   }
   buildTarget(id: number) {
     return this.tasks.get(id)?.site?.id ?? null
+  }
+  repairGoal(id: number): RepairGoal | undefined {
+    const repair = this.tasks.get(id)?.repair
+    if (!repair) return
+    return { type: 'repair', target: repair.target.id, manual: repair.manual, active: repair.active }
   }
   isEnemy(p: number, q: number) {
     return areEnemies(this.config, p, q)
@@ -224,6 +237,33 @@ export class Engine {
       player = st.players[p]
     if (!player?.alive || st.winner !== null || !cmd || typeof cmd !== 'object') return
     const manual = p === 0 && !this.config.watch
+    if (cmd.type === 'repair') {
+      const ids = new Set('id' in cmd ? [cmd.id] : Array.isArray(cmd.ids) ? cmd.ids : [])
+      const target = cmd.target === null ? undefined : this.byId(cmd.target)
+      if (cmd.target !== null && !target) return this.warn(p, '维修目标不存在')
+      for (const tower of st.entities) {
+        if (tower.p !== p || tower.kind !== 'repairTower' || tower.hp <= 0 || !ids.has(tower.id))
+          continue
+        if (tower.buildRemaining) {
+          this.warn(p, '维修塔楼尚未完工')
+          continue
+        }
+        const task = this.tasks.get(tower.id)!
+        if (!target) {
+          task.repair = undefined
+          continue
+        }
+        const error = repairError(tower, target)
+        if (error) this.warn(p, error)
+        else
+          task.repair = {
+            target,
+            manual: true,
+            active: task.repair?.target === target && task.repair.active,
+          }
+      }
+      return
+    }
     if (cmd.type === 'cancelBuild') {
       if (!manual || !Array.isArray(cmd.ids)) return
       for (const id of new Set(cmd.ids)) {
@@ -518,10 +558,36 @@ export class Engine {
       Math.atan2(site.y - worker.y, site.x - worker.x),
       0.36,
     )
+    this.buildStep(site)
+    return site
+  }
+  private buildStep(site: Entity) {
     if (--site.buildRemaining === 0) {
       site.hp = defs[site.kind].hp
       this.effect('construction', site)
     }
+  }
+  private support(tower: Entity, working: Set<Entity>) {
+    const task = this.tasks.get(tower.id)!
+    const current = task.repair
+    if (
+      !current ||
+      repairError(tower, current.target) ||
+      (!current.manual && current.target.buildRemaining && !working.has(current.target))
+    ) {
+      const target = autoRepairTarget(tower, this.state.entities, this.config, working)
+      task.repair = target && { target, manual: false, active: true }
+    }
+    if (!task.repair) return
+    const { target } = task.repair
+    task.repair.active = !target.buildRemaining || working.has(target)
+    if (!task.repair.active) return
+    if (target.buildRemaining) this.buildStep(target)
+    else
+      target.hp = Math.min(
+        defs[target.kind].hp,
+        target.hp + defs.repairTower.repairPerSecond / TICKS_PER_SECOND,
+      )
   }
   private separate() {
     // Local separation avoids stacking when a squad funnels over a bridge.
@@ -578,18 +644,25 @@ export class Engine {
     // Finish construction after normal actions: a completed site activates next tick,
     // regardless of whether its workers were produced before or after it.
     const working: { worker: Entity; task: Task }[] = []
+    const towers: Entity[] = []
     for (const e of [...st.entities]) {
       if (e.hp <= 0 || e.buildRemaining) continue
       if (st.tick % TICKS_PER_SECOND === 0) st.players[e.p].gold += defs[e.kind].income
       if (e.queue.length) this.produce(e)
-      if (armed(e.kind)) this.act(e)
+      if (e.kind === 'repairTower') towers.push(e)
+      else if (armed(e.kind)) this.act(e)
       else if (!building(e.kind)) {
         const task = this.tasks.get(e.id)!
         if (task.site) working.push({ worker: e, task })
         else this.move(e, task)
       }
     }
-    for (const { worker, task } of working) this.workOnSite(worker, task)
+    const sites = new Set<Entity>()
+    for (const { worker, task } of working) {
+      const site = this.workOnSite(worker, task)
+      if (site) sites.add(site)
+    }
+    for (const tower of towers) this.support(tower, sites)
     for (const { task } of working) {
       if (task.site!.hp <= 0 || !task.site!.buildRemaining) {
         task.site = task.dest = task.next = undefined
@@ -626,6 +699,12 @@ export class Engine {
       this.effect('boom', e)
       return false
     })
+    for (const tower of towers) {
+      const task = this.tasks.get(tower.id)
+      const target = task?.repair?.target
+      if (task && target && (!st.players[target.p].alive || repairError(tower, target)))
+        task.repair = undefined
+    }
     this.prunePlans()
     const teams = new Set(st.players.flatMap((pl, p) => (pl.alive ? [this.config.slots[p].team] : [])))
     if (teams.size <= 1) st.winner = [...teams][0] ?? -1

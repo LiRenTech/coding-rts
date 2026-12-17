@@ -216,6 +216,7 @@ export class World {
     const { state, config } = this.frame
     const manual = !config.watch && state.players[0].alive
     const ids: number[] = []
+    const unitIds: number[] = []
     for (const e of state.entities) {
       if (manual && e.p !== 0) continue
       // Use the same interpolated centres and zoom level as the displayed frame.
@@ -231,9 +232,11 @@ export class World {
                 ? piece.icon.width / 2
                 : chassisHalfSize(e.kind) * spriteScale(e.kind)),
           )
-      if (this.drag.hits(center, half, footprint > 0)) ids.push(e.id)
+      if (!this.drag.hits(center, half, footprint > 0)) continue
+      ids.push(e.id)
+      if (!footprint) unitIds.push(e.id)
     }
-    this.drag.update(ids)
+    this.drag.update(ids, unitIds)
   }
   refresh() {
     this.redraw = true
@@ -427,7 +430,8 @@ export class World {
     }
     this.redraw = true
   }
-  private drawAttackRange(pos: Point, range: number, owner: number) {
+  private drawRange(pos: Point, kind: Kind, owner: number) {
+    const { range } = defs[kind]
     if (range <= 0) return
     const c = this.hud
     const { x, y } = this.screen(pos)
@@ -437,7 +441,7 @@ export class World {
     c.save()
     c.beginPath()
     c.arc(x, y, radius, 0, 2 * Math.PI)
-    c.strokeStyle = colors[this.frame.config.slots[owner].color]
+    c.strokeStyle = kind === 'repairTower' ? '#65f7b4' : colors[this.frame.config.slots[owner].color]
     c.lineWidth = 2
     c.stroke()
     c.restore()
@@ -448,7 +452,7 @@ export class World {
       if (!tower) continue
       const range = visibleTowerRange(this.frame.config, tower)
       if (!range) continue
-      this.drawAttackRange(tower, range, tower.p)
+      this.drawRange(tower, tower.kind, tower.p)
     }
   }
   private draw = () => {
@@ -531,6 +535,8 @@ export class World {
         drawBuildGrid(c, this.view)
         for (const e of state.entities) {
           if (isEnemyHQ(config, 0, e)) ring(e, HQ_PROTECTION_RADIUS, '#ff5958', 1, '#ff183f50')
+          if (e.kind === 'repairTower' && e.p === 0 && !e.buildRemaining)
+            ring(e, defs.repairTower.range, '#65f7b480', 1, '#65f7b410')
         }
       }
       if (!config.watch) {
@@ -744,7 +750,7 @@ export class World {
           state.plans,
         )
         const last = row.at(-1)
-        if (last) this.drawAttackRange(last.pos, defs[build].range, 0)
+        if (last) this.drawRange(last.pos, build, 0)
         let count = 0,
           cost = 0
         for (const item of row) {
