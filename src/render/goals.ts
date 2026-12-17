@@ -1,5 +1,15 @@
-import { building } from '../game/catalog'
-import { cell, clamp, type Entity, type Snapshot } from '../game/model'
+import { building, isTower } from '../game/catalog'
+import { interpolateAngle } from '../game/angles'
+import {
+  BUILD_RANGE,
+  TICKS_PER_SECOND,
+  cell,
+  clamp,
+  distance,
+  type Entity,
+  type Snapshot,
+} from '../game/model'
+import { constructionLink, drawConstructionLink } from './constructionLink'
 import type { Viewport } from './camera'
 
 type Motion = { from: Entity; to: Entity }
@@ -16,20 +26,31 @@ export function drawGoals(
   selected: Set<number>,
   pieces: ReadonlyMap<number, Motion>,
   blend: number,
+  time: number,
 ) {
-  if (!selected.size) return
   const marked = new Set<number>()
   c.save()
   c.lineCap = 'round'
   c.lineJoin = 'round'
   c.globalAlpha = selected.size > 12 ? 0.86 : 0.97
-  for (const [key, goal] of Object.entries(goals)) {
-    if (!goal) continue
+  for (const key in goals) {
     const id = Number(key)
-    if (!selected.has(id) && !(goal.type === 'build' && selected.has(goal.target))) continue
+    const goal = goals[id]
+    if (!goal || (goal.type !== 'build' && !selected.has(id))) continue
     const piece = pieces.get(id)
     if (!piece) continue
     const target = goal.type === 'move' ? undefined : pieces.get(goal.target)
+    if (goal.type === 'build') {
+      if (!target?.to.buildRemaining) continue
+      const focused = selected.has(id) || selected.has(goal.target)
+      if (distance(piece.to, target.to) <= BUILD_RANGE) {
+        const angle = interpolateAngle(piece.from.angle, piece.to.angle, blend)
+        const link = constructionLink(positionAt(piece, blend), piece.to.kind, angle, target.to)
+        drawConstructionLink(c, view, link, time / TICKS_PER_SECOND + id * 0.618, focused)
+        continue
+      }
+      if (!focused) continue
+    }
     const end = goal.type === 'move' ? cell(goal.dest) : target && positionAt(target, blend)
     if (!end) continue
     const a = view.screen(positionAt(piece, blend)),
@@ -40,7 +61,7 @@ export function drawGoals(
     if (length < 2) continue
     const color = goal.type === 'build' ? '#ffd15a' : target ? '#ff7966' : '#cdff72'
     const radius = target
-      ? Math.max(7, view.size * (building(target.to.kind) ? 1.8 : 0.97))
+      ? Math.max(7, view.size * (isTower(target.to.kind) ? 1.15 : building(target.to.kind) ? 1.8 : 0.97))
       : clamp(view.size * 0.25, 4, 7)
     const start = Math.min(
       length * 0.25,

@@ -1,6 +1,16 @@
 import { W, H, clamp, type Point } from '../game/model'
 import { S } from './ground'
 export const MAX_ZOOM = 5
+const PAN_SPEED = 800 // CSS pixels per second
+const PAN_TIME = 0.08 // seconds
+const panDirections = [
+  { keys: ['w', 'arrowup'], x: 0, y: -1 },
+  { keys: ['s', 'arrowdown'], x: 0, y: 1 },
+  { keys: ['a', 'arrowleft'], x: -1, y: 0 },
+  { keys: ['d', 'arrowright'], x: 1, y: 0 },
+]
+export const PAN_KEYS = new Set(panDirections.flatMap((d) => d.keys))
+
 // A logical 100% is always 16 CSS pixels per tile, independent of screen size.
 export class Viewport {
   width = 1
@@ -11,6 +21,9 @@ export class Viewport {
   private anchor?: Point
   private follow?: Point
   private autoFit = true
+  private held = new Set<string>()
+  private pressed = new Set<string>()
+  private velocity = { x: 0, y: 0 }
   get fit() {
     return Math.min(MAX_ZOOM, this.width / W / S, this.height / H / S)
   }
@@ -48,16 +61,60 @@ export class Viewport {
   screen(p: Point) {
     return { x: p.x * this.size + this.x, y: p.y * this.size + this.y }
   }
-  contains(p: Point) {
+  contains(p: Point, halfSize = 0) {
     const { x, y } = this.screen(p)
-    return x >= 0 && x <= this.width && y >= 0 && y <= this.height
+    const margin = halfSize * this.size
+    return x >= -margin && x <= this.width + margin && y >= -margin && y <= this.height + margin
   }
   pan(dx: number, dy: number) {
+    this.stopPan()
+    this.moveCenter(-dx, -dy)
+  }
+  private moveCenter(dx: number, dy: number) {
     this.autoFit = false
     this.anchor = this.follow = undefined
-    this.center.x -= dx / this.size
-    this.center.y -= dy / this.size
+    this.center.x += dx / this.size
+    this.center.y += dy / this.size
     this.bound()
+  }
+  setPanKey(key: string, down: boolean) {
+    if (down) {
+      this.held.add(key)
+      // A quick tap can start and end between two rendered frames.
+      this.pressed.add(key)
+    } else this.held.delete(key)
+  }
+  stopPan() {
+    this.held.clear()
+    this.pressed.clear()
+    this.velocity.x = this.velocity.y = 0
+  }
+  private stepPan(dt: number) {
+    const v = this.velocity
+    if (!dt || (!this.held.size && !this.pressed.size && !v.x && !v.y)) return false
+    let x = 0,
+      y = 0
+    for (const d of panDirections) {
+      if (d.keys.some((key) => this.held.has(key) || this.pressed.has(key))) {
+        x += d.x
+        y += d.y
+      }
+    }
+    this.pressed.clear()
+    if (!x && !y && !v.x && !v.y) return false
+    const speed = PAN_SPEED / (Math.hypot(x, y) || 1)
+    const k = 1 - Math.exp(-dt / PAN_TIME)
+    // Integrate the easing curve so travel is independent of the frame rate.
+    const dvx = (x * speed - v.x) * k
+    const dvy = (y * speed - v.y) * k
+    v.x += dvx
+    v.y += dvy
+    const beforeX = this.center.x,
+      beforeY = this.center.y
+    this.moveCenter(x * speed * dt - dvx * PAN_TIME, y * speed * dt - dvy * PAN_TIME)
+    if (Math.abs(v.x) < 1 || this.center.x === beforeX) v.x = 0
+    if (Math.abs(v.y) < 1 || this.center.y === beforeY) v.y = 0
+    return this.center.x !== beforeX || this.center.y !== beforeY
   }
   scaleTo(zoom: number, anchor?: Point) {
     this.target = clamp(zoom, this.min, MAX_ZOOM)
@@ -70,6 +127,7 @@ export class Viewport {
     this.autoFit = true
   }
   focus(pos: Point, zoom = 2, immediate = false) {
+    this.stopPan()
     this.scaleTo(zoom)
     this.follow = { x: clamp(pos.x, 0, W), y: clamp(pos.y, 0, H) }
     if (immediate) {
@@ -80,8 +138,10 @@ export class Viewport {
   }
   // Exponential easing in log space keeps the same perceived speed at all scales.
   step(dt: number) {
-    if (this.zoom === this.target && !this.follow) return false
-    const k = 1 - Math.exp(-Math.min(dt, 0.05) * 15)
+    dt = Math.min(dt, 0.05)
+    const panned = this.stepPan(dt)
+    if (this.zoom === this.target && !this.follow) return panned
+    const k = 1 - Math.exp(-dt * 15)
     const pivot = this.anchor && this.position(this.anchor)
     const delta = Math.log(this.target / this.zoom)
     this.zoom = Math.abs(delta) < 0.001 ? this.target : this.zoom * Math.exp(delta * k)

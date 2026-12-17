@@ -1,9 +1,10 @@
 import { angularDelta, turn, rotatingTop } from './angles'
-import { Paths, neighbors, pathsFor } from './pathfinding'
-import { planBuild } from './construction'
+import { Paths, neighbors, pathsFor, type Route } from './pathfinding'
+import { firingPositions, formation } from './formation'
+import { planBuild, planRow } from './construction'
 import { advance, armed, launch, profiles, validTarget } from './projectiles'
 import { createEntity, createScenario } from './scenario'
-import { defs, building, production, type Kind } from './catalog'
+import { defs, building, buildingHalfSize, production, type Kind } from './catalog'
 import {
   H,
   W,
@@ -19,6 +20,7 @@ import {
   TICKS_PER_SECOND,
   QUEUE_LIMIT,
   trainableCount,
+  type Blueprint,
   type Point,
   type State,
   type Snapshot,
@@ -28,17 +30,31 @@ import {
   type Terrain,
 } from './model'
 
+type SquadOrder = Point & { routes: Map<number, Route> }
 type Task = {
   site?: Entity
+  pending?: number[]
   dest?: number
+  via?: number
+  squad?: SquadOrder
   target?: number
   moving?: boolean
   next?: Point
+  station?: { target: number; pos?: Point }
   reload: number
   focus?: number
   sequence?: number
 }
 const point = (e: Point) => ({ x: e.x, y: e.y })
+function stepToward(from: Point, goal: Point, d: number, budget: number) {
+  return d <= budget
+    ? goal
+    : {
+        x: from.x + ((goal.x - from.x) * budget) / d,
+        y: from.y + ((goal.y - from.y) * budget) / d,
+      }
+}
+
 export class Engine {
   readonly map: Terrain
   readonly state: State
@@ -46,6 +62,7 @@ export class Engine {
   private serial: number
   private effectId = 0
   private tasks = new Map<number, Task>()
+  private plans = new Map<number, Blueprint>()
   private noticeUntil = 0
   constructor(readonly config: Config) {
     const { map, state } = createScenario(config.seed, config.slots.length)
@@ -55,8 +72,8 @@ export class Engine {
     this.serial = state.entities.length
     for (const e of state.entities) this.tasks.set(e.id, { reload: 0 })
   }
-  private add(p: number, kind: Kind, pos: Point) {
-    const e = createEntity(++this.serial, p, kind, pos)
+  private add(p: number, kind: Kind, pos: Point, id = ++this.serial) {
+    const e = createEntity(id, p, kind, pos)
     this.tasks.set(e.id, { reload: 0 })
     this.state.entities.push(e)
     return e
@@ -73,9 +90,13 @@ export class Engine {
   }
   snapshot(): Snapshot {
     const goals: Snapshot['goals'] = {}
+    const buildQueues: Snapshot['buildQueues'] = {}
     for (const e of this.state.entities) {
       if (!canSeeIndicators(this.config, e.p)) continue
       const task = this.tasks.get(e.id)!
+      if (task.pending?.length || task.site) {
+        buildQueues[e.id] = this.buildOrder(task)
+      }
       if (task.site) {
         goals[e.id] = { type: 'build', target: task.site.id }
         continue
@@ -88,7 +109,7 @@ export class Engine {
         goals[e.id] = { type: 'move', dest: task.dest }
       }
     }
-    return { ...this.state, goals }
+    return { ...this.state, goals, buildQueues, plans: [...this.plans.values()] }
   }
   hasDestination(id: number) {
     return this.tasks.get(id)?.dest !== undefined
@@ -108,25 +129,120 @@ export class Engine {
       this.noticeUntil = this.state.tick + 23
     }
   }
+  private startSite(p: number, kind: Kind, pos: Point, id?: number) {
+    const st = this.state
+    st.players[p].gold -= defs[kind].cost
+    const centre = idx(pos.x, pos.y)
+    if (
+      !st.clearedSites.some(
+        (s) => s.site === centre && buildingHalfSize(s.kind) >= buildingHalfSize(kind),
+      )
+    )
+      st.clearedSites.push({ site: centre, kind })
+    const site = this.add(p, kind, pos, id)
+    site.hp = 1
+    site.buildRemaining = defs[kind].seconds * TICKS_PER_SECOND
+    this.effect('buildStart', site)
+    return site
+  }
+  private buildOrder(task: Task) {
+    const queue = task.pending?.slice() ?? []
+    if (task.site) queue.unshift(task.site.id)
+    return queue
+  }
+  private queueBuild(cmd: Extract<Order, { type: 'build' | 'assist' }>) {
+    const batch = new Map<Entity, number[]>()
+    let skipped = 0,
+      reason = ''
+    if (cmd.type === 'assist') {
+      const plan = planBuild(this, 0, cmd)
+      if (typeof plan === 'string') return this.warn(0, plan)
+      for (const { worker } of plan.assignments) batch.set(worker, [cmd.target])
+    } else {
+      const row = planRow(this, cmd, [...this.plans.values()])
+      for (const item of row) {
+        if ('error' in item) {
+          skipped++
+          reason = item.error
+          continue
+        }
+        let id = item.plan.existing?.id ?? item.reserved?.id
+        if (id === undefined) {
+          id = ++this.serial
+          this.plans.set(id, { id, kind: cmd.kind, ...item.pos })
+        }
+        for (const { worker } of item.plan.assignments) {
+          if (!batch.has(worker)) batch.set(worker, [])
+          batch.get(worker)!.push(id)
+        }
+      }
+    }
+    // Insert the whole gesture once. Reusing a queued site promotes it,
+    // and a paid site keeps its ID, hit points and partial progress.
+    for (const [worker, first] of batch) {
+      const old = this.tasks.get(worker.id)
+      const pending = [...new Set([...first, ...(old ? this.buildOrder(old) : [])])]
+      const task: Task = { reload: 0, pending }
+      this.tasks.set(worker.id, task)
+      this.resumeBuild(worker, task)
+    }
+    if (skipped) this.warn(0, batch.size ? '已跳过 ' + skipped + ' 处不可用位置' : reason)
+    else if (batch.size) this.state.notice = ''
+  }
+  private resumeBuild(worker: Entity, task: Task) {
+    while (!task.site && task.pending?.length) {
+      const id = task.pending[0]
+      const next = this.plans.get(id)
+      if (next && this.state.players[0].gold < defs[next.kind].cost) return
+      const plan = planBuild(
+        this,
+        0,
+        next
+          ? { type: 'build', id: worker.id, kind: next.kind, x: next.x, y: next.y }
+          : { type: 'assist', ids: [worker.id], target: id },
+      )
+      task.pending.shift()
+      if (typeof plan === 'string') {
+        if (next) this.warn(0, '跳过' + defs[next.kind].name + ' · ' + plan)
+        continue
+      }
+      // The first worker promotes a blueprint. All helpers then find that
+      // same physical site by ID, without paying or clearing ground again.
+      task.site = plan.existing ?? this.startSite(0, next!.kind, plan.pos, id)
+      this.plans.delete(id)
+      task.dest = plan.assignments[0].dest
+    }
+  }
+  private prunePlans() {
+    if (!this.plans.size) return
+    const claimed = new Set<number>()
+    for (const task of this.tasks.values()) for (const id of task.pending ?? []) claimed.add(id)
+    for (const id of this.plans.keys()) if (!claimed.has(id)) this.plans.delete(id)
+  }
   order(p: number, cmd: Order) {
     const st = this.state,
       player = st.players[p]
     if (!player?.alive || st.winner !== null || !cmd || typeof cmd !== 'object') return
+    const manual = p === 0 && !this.config.watch
+    if (cmd.type === 'cancelBuild') {
+      if (!manual || !Array.isArray(cmd.ids)) return
+      for (const id of new Set(cmd.ids)) {
+        const worker = this.byId(id),
+          task = this.tasks.get(id)
+        if (worker?.p !== p || !task?.pending?.includes(cmd.target)) continue
+        task.pending = task.pending.filter((target) => target !== cmd.target)
+        this.resumeBuild(worker, task)
+      }
+      this.prunePlans()
+      return
+    }
     if (cmd.type === 'build' || cmd.type === 'assist') {
+      if (manual) return this.queueBuild(cmd)
       const plan = planBuild(this, p, cmd)
       if (typeof plan === 'string') return this.warn(p, plan)
-      let site = plan.existing
-      if (!site) {
-        if (cmd.type !== 'build') return
-        player.gold -= defs[cmd.kind].cost
-        const centre = idx(plan.pos.x, plan.pos.y)
-        if (!st.clearedSites.some((s) => s.site === centre && (s.kind === 'hq' || cmd.kind !== 'hq')))
-          st.clearedSites.push({ site: centre, kind: cmd.kind })
-        site = this.add(p, cmd.kind, plan.pos)
-        site.hp = 1
-        site.buildRemaining = defs[cmd.kind].seconds * TICKS_PER_SECOND
-        this.effect('buildStart', site)
-      }
+      const site =
+        plan.existing ?? (cmd.type === 'build' ? this.startSite(p, cmd.kind, plan.pos) : undefined)
+      if (!site) return
       for (const { worker, dest } of plan.assignments) {
         if (this.tasks.get(worker.id)?.site !== site)
           this.tasks.set(worker.id, { site, dest, reload: 0 })
@@ -166,41 +282,57 @@ export class Engine {
     if (!['move', 'advance', 'attack', 'stop'].includes(cmd.type) || !Array.isArray(cmd.ids)) return
     const ids = new Set(cmd.ids.slice(0, CAP))
     const units = st.entities.filter((e) => e.p === p && !building(e.kind) && ids.has(e.id))
-    const size = Math.ceil(Math.sqrt(units.length))
-    units.forEach((e, k) => {
+    if (!units.length) return
+    const enemy = cmd.type === 'attack' ? this.byId(cmd.target) : undefined
+    if (cmd.type === 'attack' && (!enemy || !this.isEnemy(p, enemy.p))) return
+    let squad: SquadOrder | undefined
+    if (cmd.type === 'move' || cmd.type === 'advance') {
+      if (!inside(cmd.x, cmd.y) || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) return
+      // Bots may repeat an order every second. Keep the original slots even
+      // after arrival, when the heading to the group's centre is unstable.
+      const previous = this.tasks.get(units[0].id)?.squad
+      squad =
+        previous &&
+        previous.x === cmd.x &&
+        previous.y === cmd.y &&
+        previous.routes.size === units.length &&
+        units.every((u) => this.tasks.get(u.id)?.squad === previous)
+          ? previous
+          : { ...point(cmd), routes: formation(this.paths, units, cmd) }
+    }
+    const flight: Entity[] = []
+    units.forEach((e) => {
       const task = this.tasks.get(e.id)!
       if (cmd.type === 'stop') {
         this.tasks.set(e.id, { reload: task.reload, sequence: task.sequence })
         return
       }
-      let pos: Point
-      if (cmd.type === 'attack') {
-        const target = this.byId(cmd.target)
-        if (!target || !this.isEnemy(p, target.p) || !validTarget(e.kind, target)) return
-        pos = target
-      } else {
-        if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) || !inside(cmd.x, cmd.y)) return
-        pos = {
-          x: cmd.x + ((k % size) - (size - 1) / 2) * 1.35,
-          y: cmd.y + (Math.floor(k / size) - (size - 1) / 2) * 1.35,
-        }
-      }
-      const dest = this.paths.destination(defs[e.kind].layer, e, pos)
-      const target = cmd.type === 'attack' ? cmd.target : undefined
+      if (enemy && !validTarget(e.kind, enemy)) return
+      const route = enemy ? this.paths.route(defs[e.kind].layer, e, enemy) : squad?.routes.get(e.id)
+      if (!route) return
+      if (squad && task.squad === squad && task.dest === undefined && idx(e.x, e.y) === route.dest)
+        return
+      const target = enemy?.id
       if (
         task.site ||
-        dest !== task.dest ||
+        task.pending?.length ||
+        route.dest !== task.dest ||
         target !== task.target ||
         task.moving !== (cmd.type === 'move')
-      )
+      ) {
         this.tasks.set(e.id, {
-          dest,
+          ...route,
+          squad,
           target,
           moving: cmd.type === 'move',
           reload: task.reload,
           sequence: task.sequence,
         })
+        if (enemy && building(enemy.kind) && defs[e.kind].layer === 'air') flight.push(e)
+      } else task.squad = squad
     })
+    if (manual) this.prunePlans()
+    if (enemy && flight.length) this.assignStations(flight, enemy)
   }
   private produce(e: Entity) {
     const kind = e.queue[0]
@@ -232,37 +364,69 @@ export class Engine {
   private move(e: Entity, t: Task) {
     if (t.dest === undefined) return
     const { speed, layer } = defs[e.kind]
-    if (!t.next) t.next = this.paths.next(layer, e, t.dest)
-    const goal = t.next,
-      d = distance(goal, e),
-      v = speed * (1 / TICKS_PER_SECOND)
-    if (d > 0.01) {
-      const bearing = Math.atan2(goal.y - e.y, goal.x - e.x)
-      const rate = layer === 'air' ? 0.5 : layer === 'sea' ? 0.22 : e.kind === 'heavy' ? 0.27 : 0.36
-      e.angle = turn(e.angle, bearing, rate)
-      // An ordered target can be tracked while the chassis follows the path.
-      const tracked = t.target ? this.byId(t.target) : undefined
-      const look = tracked ? Math.atan2(tracked.y - e.y, tracked.x - e.x) : e.angle
-      e.aim = rotatingTop(e.kind) ? turn(e.aim, look, 0.52) : e.angle
-    }
-    if (d <= v) {
-      e.x = goal.x
-      e.y = goal.y
+    const start = point(e)
+    let remaining = speed / TICKS_PER_SECOND
+    // Leave a bend as soon as we enter its tile. Two units being pushed apart
+    // can otherwise keep fighting over the exact same centre indefinitely.
+    if (t.next && idx(e.x, e.y) === idx(t.next.x, t.next.y)) t.next = undefined
+    // Carry unused distance through any waypoints reached during this tick.
+    while (remaining > 1e-9) {
+      const cached = t.next
+      t.next ??= this.paths.next(layer, e, t.dest, t.via, t.station?.pos)
+      const d = distance(e, t.next)
+      const step = stepToward(e, t.next, d, remaining)
+      // Separation may have pushed us off the previously checked segment.
+      if (!this.paths.clear(layer, e, step)) {
+        t.next = undefined
+        if (!cached) break
+        continue
+      }
+      e.x = step.x
+      e.y = step.y
+      if (d > remaining) break
       t.next = undefined
       if (idx(e.x, e.y) === t.dest) {
         t.dest = undefined
         t.moving = false
+        break
       }
-    } else {
-      const nextX = e.x + ((goal.x - e.x) * v) / d
-      const nextY = e.y + ((goal.y - e.y) * v) / d
-      if (!canEnter(layer, this.map.tiles[idx(nextX, nextY)])) {
-        t.next = undefined
-        return
-      }
-      e.x = nextX
-      e.y = nextY
+      if (!d) break
+      remaining -= d
     }
+    if (distance(start, e) < 1e-9) return
+    const bearing = Math.atan2(e.y - start.y, e.x - start.x)
+    const rate = layer === 'air' ? 0.5 : layer === 'sea' ? 0.22 : e.kind === 'heavy' ? 0.27 : 0.36
+    e.angle = turn(e.angle, bearing, rate)
+    // An ordered target can be tracked while the chassis follows the path.
+    const tracked = t.target ? this.byId(t.target) : undefined
+    const look = tracked ? Math.atan2(tracked.y - e.y, tracked.x - e.x) : e.angle
+    e.aim = rotatingTop(e.kind) ? turn(e.aim, look, 0.52) : e.angle
+  }
+  private assignStations(flight: Entity[], target: Entity) {
+    const occupied: Point[] = []
+    for (const { station } of this.tasks.values()) {
+      if (station?.target === target.id && station.pos) occupied.push(station.pos)
+    }
+    for (const [unit, pos] of firingPositions(this.map, flight, target, occupied)) {
+      const task = this.tasks.get(unit.id)!
+      task.station = { target: target.id, pos }
+      task.next = undefined
+    }
+  }
+  private positionAircraft(e: Entity, task: Task, objective?: Entity, engaged?: Entity) {
+    if (!objective || !building(objective.kind)) {
+      if (task.station) task.station = task.next = undefined
+      return
+    }
+    // An advance order can encounter a building without an explicit attack order.
+    if (task.station?.target !== objective.id) this.assignStations([e], objective)
+    // Start shooting on entering range, then strafe into place while aiming.
+    const pos = task.station?.pos
+    if (engaged !== objective || !pos || !this.paths.clear('air', e, pos)) return
+    const step = stepToward(e, pos, distance(e, pos), defs[e.kind].speed / TICKS_PER_SECOND)
+    e.x = step.x
+    e.y = step.y
+    task.next = undefined
   }
   private act(e: Entity) {
     const st = this.state,
@@ -273,13 +437,13 @@ export class Engine {
     const explicit = t.target ? st.entities.find((u) => u.id === t.target && u.hp > 0) : undefined
     if (t.target && !explicit) {
       t.target = undefined
-      if (manual) {
-        t.dest = undefined
-        t.next = undefined
-      }
+      t.station = t.next = undefined
+      if (manual) t.dest = undefined
     }
     if (explicit && !building(explicit.kind) && st.tick % 6 === 0) {
-      t.dest = this.paths.destination(s.layer, e, explicit)
+      const dest = this.paths.destination(s.layer, e, explicit)
+      if (dest !== t.dest) t.next = undefined
+      t.dest = dest
     }
     if (t.moving) {
       this.move(e, t)
@@ -308,6 +472,8 @@ export class Engine {
         }
       }
     }
+    if (s.layer === 'air' && t.dest !== undefined)
+      this.positionAircraft(e, t, explicit ?? target, target)
     if (!target) {
       t.focus = undefined
       this.move(e, t)
@@ -333,6 +499,7 @@ export class Engine {
       source: e.id,
       kind: e.kind,
       angle: bearing,
+      sequence,
       tick: st.tick,
     })
   }
@@ -377,7 +544,7 @@ export class Engine {
           // A second worker joining at the edge must not push the first one out of range.
           const site = this.tasks.get(u.id)?.site
           if (site && distance(u, site) <= BUILD_RANGE && distance({ x, y }, site) > BUILD_RANGE) return
-          if (inside(x, y) && canEnter(layer, this.map.tiles[idx(x, y)])) {
+          if (this.paths.clear(layer, u, { x, y })) {
             u.x = x
             u.y = y
           }
@@ -428,6 +595,22 @@ export class Engine {
         task.site = task.dest = task.next = undefined
       }
     }
+    // Only resume after all crews worked, so a helper cannot spend two
+    // construction ticks in a single step. Skip sites finished by another crew.
+    if (!this.config.watch) {
+      for (const worker of st.entities) {
+        if (worker.p !== 0 || worker.hp <= 0) continue
+        const task = this.tasks.get(worker.id)
+        if (!task?.pending?.length) continue
+        for (let i = task.pending.length - 1; i >= 0; i--) {
+          const id = task.pending[i]
+          if (this.plans.has(id)) continue
+          const site = this.byId(id)
+          if (!site?.buildRemaining || site.hp <= 0) task.pending.splice(i, 1)
+        }
+        this.resumeBuild(worker, task)
+      }
+    }
     this.separate()
     // A production site keeps its owner in play even while it is being built.
     const surviving = new Set<number>()
@@ -443,6 +626,7 @@ export class Engine {
       this.effect('boom', e)
       return false
     })
+    this.prunePlans()
     const teams = new Set(st.players.flatMap((pl, p) => (pl.alive ? [this.config.slots[p].team] : [])))
     if (teams.size <= 1) st.winner = [...teams][0] ?? -1
   }

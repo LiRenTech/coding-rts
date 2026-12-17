@@ -1,4 +1,4 @@
-import { profiles } from '../game/projectiles'
+import { portOffset, profiles } from '../game/projectiles'
 import { building } from '../game/catalog'
 import { Destructions } from './destruction'
 import {
@@ -20,14 +20,15 @@ type Shot = Extract<Effect, { type: 'shot' }>
 // and slower eased return move only the barrel layer, never the chassis.
 const kicks: Partial<Record<Attacker, [number, number]>> = {
   hq: [6, 3.2],
-  turret: [3.8, 0.97],
-  cannon: [11, 4.6],
-  aa: [2.6, 2.2],
+  turret: [2, 0.97],
+  cannon: [4, 4.6],
+  aa: [1.8, 2.2],
   tank: [4.5, 2.8],
   heavy: [5.5, 3.5],
   ship: [5, 3.1],
   cruiser: [2, 2.2],
   heli: [2.8, 1.65],
+  bomber: [4, 3.2],
 }
 export function recoilAt(kind: Attacker, age: number) {
   const kick = kicks[kind]
@@ -176,6 +177,7 @@ export class CombatView {
   private previous = new Map<number, Projectile>()
   private fromTick = 0
   readonly kicks = new Map<number, number>()
+  readonly rightWing = new Set<number>()
   readonly pendingDamage = new Map<number, number>()
   update(previous: State | undefined, next: State) {
     this.destructions.update(previous?.tick, next.fx)
@@ -186,10 +188,16 @@ export class CombatView {
   prepare(state: State, blend: number) {
     const time = this.fromTick + blend * (state.tick - this.fromTick)
     this.kicks.clear()
+    this.rightWing.clear()
     this.pendingDamage.clear()
     for (const fx of state.fx) {
-      if (fx.type === 'shot' && fx.tick <= time)
-        this.kicks.set(fx.source, recoilAt(fx.kind, time - fx.tick))
+      if (fx.type === 'shot' && fx.tick <= time) {
+        const kick = recoilAt(fx.kind, time - fx.tick)
+        if (kick > 0) {
+          this.kicks.set(fx.source, kick)
+          if (fx.kind === 'bomber' && portOffset(fx.kind, fx.sequence) > 0) this.rightWing.add(fx.source)
+        }
+      }
       // Snapshots already include the damage of every impact in the batch.
       // Keep each bar at its pre-hit value until the projectile reaches it.
       if (fx.type === 'impact' && fx.tick > time)

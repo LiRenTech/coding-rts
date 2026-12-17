@@ -1,11 +1,21 @@
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, Maximize, Minimize, Play, Pause, StepForward, Timer, Eye } from 'lucide-react'
+import {
+  BookOpen,
+  Maximize,
+  Minimize,
+  Play,
+  Pause,
+  StepForward,
+  Timer,
+  Eye,
+  Settings,
+} from 'lucide-react'
 import '@fontsource/rajdhani/latin-700.css'
 import './style.css'
 import { VolumeControl } from './ui/VolumeControl'
 import { isBuilder, type Kind } from './game/catalog'
-import { planBuild } from './game/construction'
+import { planRow } from './game/construction'
 import { Tile, TICKS_PER_SECOND, type Controller, type Order } from './game/model'
 import { Battlefield, type Camera } from './ui/Battlefield'
 import { Setup } from './ui/Setup'
@@ -13,7 +23,8 @@ import { Match } from './ui/Match'
 import { StrengthBar } from './ui/StrengthBar'
 import { summarizePlayers } from './ui/playerStats'
 import { Guide, ScriptDialog, LeaveDialog, ResultDialog, FailureDialog } from './ui/Dialogs'
-import { useSettings } from './ui/settings'
+import { useSettings, useSelectionRules } from './ui/settings'
+import { SettingsDialog } from './ui/SettingsDialog'
 import { useSimulation } from './ui/useSimulation'
 
 function formatTime(tick: number) {
@@ -24,6 +35,8 @@ function formatTime(tick: number) {
 
 function App() {
   const { config, change } = useSettings()
+  const [rules, setRules] = useSelectionRules()
+  const [settingsOpen, showSettings] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [selected, setSelected] = useState<number[]>([]),
     [blueprint, place] = useState<Kind>()
@@ -32,7 +45,7 @@ function App() {
     [leave, confirmLeave] = useState(false)
   const [full, fullscreen] = useState(false)
   const cam = useRef<Camera>(null)
-  const simulation = useSimulation(config, guide || leave)
+  const simulation = useSimulation(config, guide || settingsOpen || leave)
   const { map, state, live, finished, paused, speed, failure } = simulation
   const selection = new Set(selected)
   const units = state.entities.filter((e) => selection.has(e.id))
@@ -67,14 +80,14 @@ function App() {
   }
   function send(order: Order) {
     if (order.type === 'build') {
-      if (typeof planBuild({ map, state, config }, 0, order) === 'string') return
+      if (!planRow({ map, state, config }, order, state.plans).some((item) => 'plan' in item)) return
       place(undefined)
     }
     simulation.send(order)
   }
 
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-    if (!live || finished || guide || leave || failure) return
+    if (!live || finished || guide || settingsOpen || leave || failure) return
     if (e.key === 'Escape') select([])
     if (e.code === 'Space') {
       e.preventDefault()
@@ -126,6 +139,9 @@ function App() {
             <BookOpen size={18} />
             <span>操作指南</span>
           </button>
+          <button className="icon" title="设置" aria-label="设置" onClick={() => showSettings(true)}>
+            <Settings />
+          </button>
           <i />
           <VolumeControl />
           {document.fullscreenEnabled && (
@@ -145,6 +161,7 @@ function App() {
       <div className="layout">
         <Battlefield
           ref={cam}
+          selectionRules={rules}
           sidebarOpen={sidebarOpen}
           toggleSidebar={() => setSidebarOpen((open) => !open)}
           config={config}
@@ -185,6 +202,9 @@ function App() {
           )}
         </aside>
       </div>
+      {settingsOpen && (
+        <SettingsDialog rules={rules} change={setRules} close={() => showSettings(false)} />
+      )}
       {guide && <Guide close={() => help(false)} />}
       {editor !== undefined && (
         <ScriptDialog config={config} change={change} editor={editor} edit={edit} />

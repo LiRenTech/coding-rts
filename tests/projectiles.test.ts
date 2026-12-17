@@ -118,6 +118,30 @@ test('three distinct rounds share one turret cooldown and its catalog damage', (
   assert.equal(target.hp, defs.mine.hp - defs.turret.damage)
 })
 
+test('all three compact towers launch from distinct muzzle ports inside their two-tile footprint', () => {
+  for (const [kind, count] of [
+    ['turret', 3],
+    ['cannon', 1],
+    ['aa', 6],
+  ] as const) {
+    const { source, target } = arena(kind, kind === 'aa' ? 'heli' : 'mine')
+    for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI]) {
+      target.x = source.x + 6 * Math.cos(angle)
+      target.y = source.y + 6 * Math.sin(angle)
+      const ports = new Set<string>()
+      for (let i = 0; i < count; i++) {
+        const { start } = launch(1, 0, source, target, i, 0)
+        const dx = start.x - source.x,
+          dy = start.y - source.y
+        assert.ok(Math.hypot(dx, dy) <= 1)
+        assert.ok(dx * Math.cos(angle) + dy * Math.sin(angle) > 0.6)
+        ports.add(JSON.stringify(start))
+      }
+      assert.equal(ports.size, count)
+    }
+  }
+})
+
 test('a direct round stops at the first enemy along its segment, ignoring allies and other layers', () => {
   const { engine, source, target } = arena('turret')
   const ally = unit(20, 'tank', 12.4, 10, 2),
@@ -198,8 +222,34 @@ test('lost targets leave a final destination and torpedoes ignore non-naval enti
   assert.equal(mine.hp, defs.mine.hp)
 })
 
+test('bomber recoil follows the firing wing, including in batched snapshots', () => {
+  const { engine, source } = arena('bomber')
+  const view = new CombatView()
+  for (const right of [false, true]) {
+    const initial = structuredClone(engine.state)
+    engine.step()
+    const missile = engine.state.projectiles.find((p) => p.p === source.p)!
+    assert.equal(missile.start.y > source.y, right)
+    for (let i = 0; i < 4; i++) engine.step()
+    view.update(initial, engine.state)
+    view.prepare(engine.state, 0)
+    assert.equal(view.kicks.has(source.id), false)
+    view.prepare(engine.state, 0.28)
+    assert.equal(view.rightWing.has(source.id), right)
+    const peak = view.kicks.get(source.id)!
+    assert.ok(peak > 3)
+    view.prepare(engine.state, 0.5)
+    assert.ok(view.kicks.get(source.id)! < peak)
+    view.prepare(engine.state, 1)
+    assert.equal(view.kicks.has(source.id), false)
+    assert.equal(view.rightWing.has(source.id), false)
+    for (let i = 5; i < defs.bomber.cooldown; i++) engine.step()
+  }
+})
+
 test('recoil, shell elevation and short flights interpolate on the simulation clock', () => {
   const { engine, source, target } = arena('cannon')
+  target.x = source.x + 4.5 // Three flight ticks from the compact cannon's muzzle.
   const p = launch(1, 0, source, target, 0, 0)
   Object.assign(p, p.dest)
   assert.equal(flightPose(p, undefined, 0).lift, 0)

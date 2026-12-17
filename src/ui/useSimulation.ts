@@ -9,7 +9,7 @@ export function useSimulation(config: Config, suspended: boolean) {
   const playerCount = slots.length
   const initial = useMemo(() => {
     const { map, state } = createScenario(seed, playerCount)
-    return { map, state: { ...state, goals: {} } }
+    return { map, state: { ...state, goals: {}, plans: [], buildQueues: {} } }
   }, [seed, playerCount])
   const [snapshot, update] = useState<Snapshot | null>(null)
   const [speed, setSpeed] = useState(1)
@@ -80,7 +80,7 @@ export function useSimulation(config: Config, suspended: boolean) {
     if (order.type === 'train') {
       const id = 'id' in order ? order.id : order.ids[0]
       gameAudio.play('build', { point: state.entities.find((e) => e.id === id) })
-    } else if (order.type !== 'build') {
+    } else if (order.type !== 'build' && order.type !== 'cancelBuild') {
       const point =
         order.type === 'attack' || order.type === 'assist'
           ? state.entities.find((e) => e.id === order.target)

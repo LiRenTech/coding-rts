@@ -4,12 +4,14 @@ import { loadBots } from './bots'
 import { Paths } from '../src/game/pathfinding'
 import { createEntity } from '../src/game/scenario'
 import { Engine } from '../src/game/engine'
+import { planBuild } from '../src/game/construction'
 import { building, defs, structures, type Kind } from '../src/game/catalog'
 import {
   W,
   H,
   distance,
   cell,
+  buildingCenter,
   idx,
   Tile,
   canEnter,
@@ -77,14 +79,48 @@ test('either construction unit can start every building across a shoreline', () 
       const site = { x: 90.5 + 5 * i, y: 80.5 }
       Object.assign(worker, { x: site.x, y: site.y + 3 })
       e.map.tiles[idx(worker.x, worker.y)] = kind === 'builder' ? Tile.Land : Tile.Water
-      e.map.tiles[idx(site.x, site.y)] = structure === 'port' ? Tile.Water : Tile.Land
+      for (const dx of [0, 1])
+        for (const dy of [0, 1])
+          e.map.tiles[idx(site.x + dx, site.y + dy)] = structure === 'port' ? Tile.Water : Tile.Land
       e.order(0, { type: 'build', id: worker.id, kind: structure, ...site })
       const created = e.state.entities.at(-1)!
       assert.equal(created.kind, structure)
+      assert.deepEqual({ x: created.x, y: created.y }, buildingCenter(structure, site))
       assert.equal(created.hp, 1)
       assert.ok(created.buildRemaining > 0)
     }
   }
+})
+
+test('two-tile towers share edges, reject overlapping corners and reuse the same snapped site', () => {
+  const e = game(2)
+  e.map.tiles.fill(Tile.Land)
+  e.state.players[0].gold = 2000
+  const worker = builder(e)
+  Object.assign(worker, { x: 100, y: 77 })
+  const order = { type: 'build', id: worker.id, kind: 'turret', x: 100, y: 80 } as const
+  for (const dx of [-1, 0])
+    for (const dy of [-1, 0]) {
+      const i = idx(order.x + dx, order.y + dy)
+      e.map.tiles[i] = Tile.Rock
+      assert.equal(planBuild(e, 0, order), '只能在平地建造')
+      e.map.tiles[i] = Tile.Land
+    }
+  for (const x of [0.4, W - 0.4]) assert.equal(planBuild(e, 0, { ...order, x }), '超出地图边界')
+  for (const [i, kind] of (['turret', 'cannon', 'aa'] as const).entries()) {
+    const x = order.x + i * 2
+    const site = { ...order, kind, x: x - 0.4, y: order.y + 0.4 }
+    const gold = e.state.players[0].gold
+    e.order(0, site)
+    const tower = e.state.entities.at(-1)!
+    assert.deepEqual([tower.kind, tower.x, tower.y], [kind, x, order.y])
+    e.order(0, { ...site, x: x + 0.4, y: order.y - 0.4 })
+    assert.equal(e.state.entities.at(-1), tower)
+    assert.equal(e.state.players[0].gold, gold - defs[kind].cost)
+    assert.equal(planBuild(e, 0, { ...site, x: x + 1, y: order.y + 1 }), '距离其他建筑太近')
+  }
+  assert.equal(planBuild(e, 0, { ...order, kind: 'mine', x: 98.5, y: 78.5 }), '距离其他建筑太近')
+  assert.equal(typeof planBuild(e, 0, { ...order, kind: 'mine', x: 97.5 }), 'object')
 })
 
 test('construction uses the live owner and the snapped cell centre, including the range boundary', () => {
@@ -549,7 +585,8 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
   e.order(0, { type: 'build', id: builder(e).id, kind: 'cannon', ...site })
   assert.equal(state.notice, '敌方大本营保护区内禁止建造')
   // The raw pointer is just outside the circle, but the chosen cell is on it.
-  e.order(0, { type: 'build', id: builder(e).id, kind: 'turret', x: edge.x, y: edge.y - 0.45 })
+  e.order(0, { type: 'build', id: builder(e).id, kind: 'mine', x: edge.x, y: edge.y - 0.45 })
+  e.order(0, { type: 'build', id: builder(e).id, kind: 'turret', ...edge })
   e.order(1, { type: 'build', id: builder(e, 1).id, kind: 'mine', x: home.x, y: home.y - 5 })
   map.tiles[idx(otherEnemy.x, otherEnemy.y - 6)] = Tile.Water
   e.order(0, { type: 'build', id: builder(e).id, kind: 'port', x: otherEnemy.x, y: otherEnemy.y - 6 })
@@ -561,8 +598,8 @@ test('HQ protection follows teams, includes the snapped boundary and ends with e
   )
 
   Object.assign(builder(e), { x: edge.x, y: edge.y - 2 })
-  // Moving one cell tangentially takes the center outside the circle.
-  e.order(0, { type: 'build', id: builder(e).id, kind: 'turret', x: edge.x + 1, y: edge.y })
+  // The next intersection away from the HQ puts the tower outside the circle.
+  e.order(0, { type: 'build', id: builder(e).id, kind: 'turret', x: edge.x, y: edge.y - 0.5 })
   assert.equal(state.players[0].gold, 480 - defs.turret.cost)
   const hq = state.entities.find((u) => u.p === 1 && u.kind === 'hq')!
   hq.hp = 0

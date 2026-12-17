@@ -1,4 +1,4 @@
-import { building, defs, type Kind, type Layer } from './catalog'
+import { building, buildingHalfSize, defs, type Kind, type Layer } from './catalog'
 
 export const TICKS_PER_SECOND = 10
 export const TICK_MS = 1000 / TICKS_PER_SECOND
@@ -9,18 +9,18 @@ export const BUILD_RANGE = 6
 export const W = 224,
   H = 168
 export const colors = [
-  '#52acff',
-  '#ff6763',
-  '#f9be45',
-  '#bb8aff',
-  '#45e0bd',
-  '#f88ac2',
-  '#ff8d4d',
-  '#95d951',
-  '#44e6ff',
-  '#ffe76a',
-  '#eff4ff',
-  '#e760ee',
+  '#69a9e2',
+  '#e67b72',
+  '#e3b65c',
+  '#b398e4',
+  '#62c8ae',
+  '#e093b7',
+  '#e49260',
+  '#97c866',
+  '#62cfe2',
+  '#e9d77c',
+  '#e9eff5',
+  '#d47dda',
   // Fixed rows of twelve swatches. Saved settings refer to their positions.
   ...[
     'ffbaba ffd1a8 fff0a6 dcfba5 aff6b8 a1f5da a2f0ff a8d6ff b9baff d4afff f6baff ffafd1',
@@ -56,6 +56,12 @@ export type Terrain = { tiles: Uint8Array; starts: Point[]; seed: number; seaLan
 export const idx = (x: number, y: number) => Math.floor(y) * W + Math.floor(x)
 export const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H
 export const cell = (i: number): Point => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5 })
+// Snap the top-left corner to grid lines. Odd widths centre on a tile,
+// even widths on an intersection. Snapping a second time is a no-op.
+export function buildingCenter(kind: Kind, pos: Point): Point {
+  const half = buildingHalfSize(kind)
+  return { x: Math.round(pos.x - half) + half, y: Math.round(pos.y - half) + half }
+}
 export const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(x, b))
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 export type Entity = Point & {
@@ -115,7 +121,7 @@ export type Effect = Point & {
   p: number
   tick: number
 } & (
-    | { type: 'shot'; source: number; kind: Attacker; angle: number }
+    | { type: 'shot'; source: number; kind: Attacker; angle: number; sequence: number }
     | { type: 'impact'; projectile: Projectile; hits: Hit[] }
     | { type: 'boom'; source: number; kind: Kind; aim: number; eliminated: boolean }
     | { type: 'buildStart' | 'construction' | 'ready'; source: number }
@@ -133,11 +139,19 @@ export type State = {
 }
 // The UI receives visible order lines. Scripts only get their own destination flags and build targets.
 export type Goal = { type: 'move'; dest: number } | { type: 'attack' | 'build'; target: number }
-export type Snapshot = State & { goals: Partial<Record<number, Goal>> }
+// Planned buildings are visible only to the manual player. They do not exist
+// in the simulation until funded. Their IDs stay stable when work starts.
+export type Blueprint = Point & { id: number; kind: Kind }
+export type Snapshot = State & {
+  goals: Partial<Record<number, Goal>>
+  plans: Blueprint[]
+  buildQueues: Partial<Record<number, number[]>>
+}
 
 type Selection = { id: number } | { ids: number[] }
 export type Order =
-  | (Selection & Point & { type: 'build'; kind: Kind })
+  | (Selection & Point & { type: 'build'; kind: Kind; end?: Point })
+  | { type: 'cancelBuild'; ids: number[]; target: number }
   | { type: 'assist'; ids: number[]; target: number }
   | ({ type: 'train'; kind: Kind } & ({ id: number; count?: number } | { ids: number[] }))
   | { type: 'attack'; ids: number[]; target: number }

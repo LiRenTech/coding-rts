@@ -38,8 +38,9 @@ export function createScenario(seed: number, playerCount: number) {
     const sign = x < W / 2 ? 1 : -1,
       side = y < H / 2 ? 1 : -1
     add(p, 'hq', { x, y })
-    add(p, 'factory', { x: x + 3.7 * sign, y: y + 0.25 * side })
-    add(p, 'mine', { x: x - 3.45 * sign, y: y + 1 * side })
+    // Starting buildings share tile edges with the HQ, just like new sites.
+    add(p, 'factory', { x: x + (sign * (defs.hq.footprint + defs.factory.footprint)) / 2, y })
+    add(p, 'mine', { x: x - (sign * (defs.hq.footprint + defs.mine.footprint)) / 2, y: y + side })
     for (const dx of [-1.5, 0.5, 2.5])
       add(p, 'tank', { x: x + dx * sign, y: y + (3.2 - Math.abs(dx) * 0.14) })
     add(p, 'builder', { x, y: y - 4 })

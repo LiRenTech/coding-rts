@@ -69,16 +69,16 @@ function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolea
   rect(c, '#11475499', -8, -3, 16, 13)
   rect(c, '#4f412c', -8, -7, 16, 14)
   for (let i = -8; i < 8; i += 4) {
-    rect(c, '#c18d54', i, -6, 3, 12)
-    rect(c, '#e1b56e', i, -6, 1, 11)
+    rect(c, '#ae895c', i, -6, 3, 12)
+    rect(c, '#ccaa7a', i, -6, 1, 11)
     rect(c, '#977044', i, 4, 3, 2)
   }
   for (const i of [-7, 5]) {
     rect(c, '#68442d', -8, i, 16, 2)
-    rect(c, '#edc184', -8, i, 16, 1)
+    rect(c, '#dcc095', -8, i, 16, 1)
     for (const a of first && last ? [-7, 5] : last ? [5] : [-7]) {
       rect(c, '#423529', a - 1, i - 2, 4, 5)
-      rect(c, '#ffdf99', a, i - 2, 2, 2)
+      rect(c, '#ebd5ae', a, i - 2, 2, 2)
     }
   }
   c.restore()
@@ -106,15 +106,15 @@ export function treeBrush(pitch: number) {
 // animated close-up can read the coastline directly from the painted map.
 // A smooth green ramp across the first tile locates the travelling surf.
 const seaStops = [
-  [0, 127, 217, 201],
-  [4, 73, 202, 184],
-  [10, 46, 182, 177],
-  [18, 32, 156, 172],
-  [32, 25, 129, 164],
-  [56, 23, 105, 152],
-  [94, 21, 86, 136],
-  [155, 19, 68, 117],
-  [215, 16, 56, 104],
+  [0, 135, 205, 202],
+  [4, 98, 185, 182],
+  [10, 75, 163, 169],
+  [18, 60, 140, 156],
+  [32, 50, 116, 143],
+  [56, 43, 97, 131],
+  [94, 37, 79, 116],
+  [155, 30, 64, 101],
+  [215, 24, 51, 91],
 ]
 const sea = Uint32Array.from({ length: seaStops[seaStops.length - 1][0] + 1 }, (_, d) => {
   let k = 1
@@ -146,7 +146,7 @@ export function paintGround(
   const pixels = c.createImageData(w, h),
     data = new Uint32Array(pixels.data.buffer)
   const { moisture, heat } = climate(map.seed)
-  const beach = ['e5cc7e', 'f4dc90', 'c69458', '956644', '644e37', 'b4eddb'].map(terrainColor)
+  const beach = ['c7b485', 'e0cda3', 'b28f66', '87684f', '604f40', 'bdded7'].map(terrainColor)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const u = x / pitch - 0.5,
@@ -262,19 +262,19 @@ export function paintGround(
         if (heat(u, v) > 0.22 + r() * 0.56) {
           const len = 2 + r() * 5
           rect(c, '#a45f3340', x, y, len, 1)
-          rect(c, '#fff2ac5c', x - 1, y - 1, len, 1)
-          if (r() < 0.3) rect(c, '#ffebad48', x + len - 2, y - 2, 4, 1)
+          rect(c, '#eee1bd5c', x - 1, y - 1, len, 1)
+          if (r() < 0.3) rect(c, '#ead8b748', x + len - 2, y - 2, 4, 1)
         } else {
           rect(c, '#5956655a', x, y, 2 + r() * 2, 2)
           rect(c, '#dcd4ca74', x, y - 1, 2, 1)
         }
         continue
       }
-      rect(c, light ? '#c7e77360' : '#3f783c52', x, y, 2 + r() * 2, 1)
-      if (r() < 0.45) rect(c, light ? '#cbe7748a' : '#4c853b80', x + 1, y - 1, 1, 1)
+      rect(c, light ? '#c3d29260' : '#456b4852', x, y, 2 + r() * 2, 1)
+      if (r() < 0.45) rect(c, light ? '#c8d5958a' : '#54784c80', x + 1, y - 1, 1, 1)
       if (r() < 0.026) {
-        rect(c, '#4d8739', x, y, 3, 2)
-        rect(c, r() < 0.6 ? '#fff3a4' : '#ffcb45', x, y, 2, 1)
+        rect(c, '#5f784a', x, y, 3, 2)
+        rect(c, r() < 0.6 ? '#fff3a4' : '#e5bc67', x, y, 2, 1)
       }
     }
   }
@@ -373,8 +373,8 @@ export function paintGround(
       step = horizontal ? 1 : W
     if (compact) {
       rect(c, '#544937', x * S - 8, y * S - 8, 16, 16)
-      if (horizontal) rect(c, '#e6b66b', x * S - 8, y * S - 5, 16, 10)
-      else rect(c, '#e6b66b', x * S - 5, y * S - 8, 10, 16)
+      if (horizontal) rect(c, '#cfae7d', x * S - 8, y * S - 5, 16, 10)
+      else rect(c, '#cfae7d', x * S - 5, y * S - 8, 10, 16)
     } else bridge(c, x * S, y * S, horizontal, !water(i - step), !water(i + step))
   }
   c.restore()

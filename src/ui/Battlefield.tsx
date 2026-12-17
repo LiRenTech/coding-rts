@@ -19,13 +19,13 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import { gameAudio } from '../audio'
-import { MAX_ZOOM } from '../render/camera'
+import { MAX_ZOOM, PAN_KEYS } from '../render/camera'
 import { World, type Frame } from '../render/world'
-import { building, defs } from '../game/catalog'
+import { SelectionDrag, type SelectionRules } from '../render/selection'
+import { building, buildingHalfSize, defs, footprintLabel, isFactory } from '../game/catalog'
 import {
   areEnemies,
-  cell,
-  idx,
+  buildingCenter,
   distance,
   inside,
   type Entity,
@@ -41,11 +41,13 @@ type Press = {
   at: Point
   last: Point
   dragging: boolean
+  buildStart?: Point
 }
 
 export type Camera = { focus: (p: Point) => void; reset: () => void }
 type Props = Frame & {
   ref: Ref<Camera>
+  selectionRules: SelectionRules
   sidebarOpen: boolean
   toggleSidebar: () => void
   seed: (n: number) => void
@@ -66,7 +68,8 @@ export function Battlefield(props: Props) {
     [error, setError] = useState('')
   const { map, live, state, config, selected, select, build, send, cancel } = props
   const notice = build
-    ? placementError || '点击放置' + defs[build].name + ' · 圈外自动前往 · 右键取消'
+    ? placementError ||
+      `点击放置${defs[build].name} ${footprintLabel(build)} · 拖动成排 · 圈外自动前往 · 右键取消`
     : state.notice
   const sidebarLabel = props.sidebarOpen ? '折叠侧栏' : '展开侧栏'
   const manual = live && !config.watch && state.players[0].alive
@@ -99,36 +102,54 @@ export function Battlefield(props: Props) {
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? b.height : 1)
       v.camera(v.zoom * Math.exp(-delta * 0.0022), { x: e.clientX - b.left, y: e.clientY - b.top })
     }
-    function key(e: KeyboardEvent) {
-      if (document.querySelector('dialog[open]') || e.target instanceof HTMLInputElement) return
-      const d = 45
-      switch (e.key.toLowerCase()) {
-        case 'w':
-        case 'arrowup':
-          v.pan(0, d)
-          break
-        case 's':
-        case 'arrowdown':
-          v.pan(0, -d)
-          break
-        case 'a':
-        case 'arrowleft':
-          v.pan(d, 0)
-          break
-        case 'd':
-        case 'arrowright':
-          v.pan(-d, 0)
-          break
-        case 'home':
-          v.reset()
-          break
-      }
+    function usesKeyboard(target: EventTarget | null) {
+      return (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable], [role="combobox"], dialog[open]')
+      )
     }
-    el.addEventListener('wheel', wheel, { passive: false })
-    window.addEventListener('keydown', key)
+    function keyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || usesKeyboard(e.target)) return
+      if (v.drag && e.key === 'Escape') {
+        v.drag = undefined
+        press.current = null
+        v.refresh()
+      }
+      if (v.drag && e.key === 'Shift') {
+        v.drag.additive = true
+        v.refresh()
+      }
+      const key = e.key.toLowerCase()
+      if (key !== 'home' && !PAN_KEYS.has(key)) return
+      e.preventDefault()
+      if (e.repeat) return
+      if (key === 'home') v.reset()
+      else v.view.setPanKey(key, true)
+    }
+    function keyUp(e: KeyboardEvent) {
+      if (v.drag && e.key === 'Shift') {
+        v.drag.additive = false
+        v.refresh()
+      }
+      v.view.setPanKey(e.key.toLowerCase(), false)
+    }
+    const stopPan = () => v.view.stopPan()
+    const listeners = new AbortController()
+    const { signal } = listeners
+    el.addEventListener('wheel', wheel, { passive: false, signal })
+    window.addEventListener('keydown', keyDown, { signal })
+    window.addEventListener('keyup', keyUp, { signal })
+    window.addEventListener('blur', stopPan, { signal })
+    document.addEventListener('visibilitychange', stopPan, { signal })
+    document.addEventListener(
+      'focusin',
+      (e) => {
+        if (usesKeyboard(e.target)) stopPan()
+      },
+      { signal },
+    )
     return () => {
-      el.removeEventListener('wheel', wheel)
-      window.removeEventListener('keydown', key)
+      listeners.abort()
       v.destroy()
       view.current = null
     }
@@ -156,6 +177,7 @@ export function Battlefield(props: Props) {
       at,
       last: at,
       dragging: false,
+      buildStart: e.button === 0 && build ? view.current?.position(at) : undefined,
     }
   }
   function move(e: ReactPointer) {
@@ -169,11 +191,15 @@ export function Battlefield(props: Props) {
     // Once the pointer crosses the threshold, returning to the origin is still a drag.
     if (!a.dragging && distance(p, a.at) < DRAG_THRESHOLD) return
     a.dragging = true
-    if (a.button !== 0 || a.touch) {
+    if (a.buildStart) {
+      if (build) v.buildStart = a.buildStart
+    } else if (a.button !== 0 || a.touch) {
       e.currentTarget.classList.add('panning')
       v.pan(p.x - a.last.x, p.y - a.last.y)
     } else if (live) {
-      v.drag = { start: a.at, end: p }
+      v.drag ??= new SelectionDrag(a.at, props.selectionRules, selected, select)
+      v.drag.end = p
+      v.drag.additive = e.shiftKey
       v.refresh()
     }
     a.last = p
@@ -183,7 +209,9 @@ export function Battlefield(props: Props) {
     press.current = null
     e.currentTarget.classList.remove('panning')
     if (view.current) {
+      if (e.type !== 'pointerup') view.current.drag?.cancel()
       view.current.drag = undefined
+      view.current.buildStart = undefined
       view.current.refresh()
     }
   }
@@ -192,9 +220,10 @@ export function Battlefield(props: Props) {
     let best = Infinity,
       hit: Entity | undefined
     for (const u of state.entities) {
-      const radius = building(u.kind) ? (u.kind === 'hq' ? 2 : 1.65) : 1
-      const d = distance(pos, u) / Math.max(radius, 5 / (view.current?.view.size ?? 16))
-      if (d < 1.05 && d < best) {
+      const half = buildingHalfSize(u.kind)
+      const delta = half ? Math.max(Math.abs(pos.x - u.x), Math.abs(pos.y - u.y)) : distance(pos, u)
+      const d = delta / Math.max(half || 1.05, 5 / (view.current?.view.size ?? 16))
+      if (d < 1 && d < best) {
         best = d
         hit = u
       }
@@ -223,6 +252,8 @@ export function Battlefield(props: Props) {
       a = press.current
     if (!a || a.id !== e.pointerId) return
     move(e)
+    // A fast drag can be released before the next animation frame.
+    v.updateSelection()
     clearPress(e)
     if (!live || a.button === 1) return
     const pos = v.position(local(e))
@@ -233,24 +264,34 @@ export function Battlefield(props: Props) {
       return
     }
     const add = (ids: number[]) => select(e.shiftKey ? [...new Set([...selected, ...ids])] : ids)
+    if (a.buildStart) {
+      const start = a.dragging ? a.buildStart : pos
+      if (!build || !inside(start.x, start.y)) return
+      const ids = props.builders.map((u) => u.id)
+      send({
+        type: 'build',
+        ...(ids.length === 1 ? { id: ids[0] } : { ids }),
+        kind: build,
+        ...buildingCenter(build, start),
+        ...(a.dragging ? { end: pos } : {}),
+      })
+      return
+    }
     if (a.dragging) {
       if (a.touch) return
       lastClick.current = { id: -1, at: 0 }
-      add(
-        state.entities
-          .filter((u) => (!manual || u.p === 0) && v.inSelection(u, a.at, a.last))
-          .map((e) => e.id),
-      )
-      return
-    }
-    if (build) {
-      if (!inside(pos.x, pos.y)) return
-      const site = cell(idx(pos.x, pos.y))
-      const ids = props.builders.map((u) => u.id)
-      send({ type: 'build', ...(ids.length === 1 ? { id: ids[0] } : { ids }), kind: build, ...site })
       return
     }
     const hit = pick(pos)
+    if (!hit && manual) {
+      const plan = state.plans.find(
+        (p) => Math.max(Math.abs(pos.x - p.x), Math.abs(pos.y - p.y)) < buildingHalfSize(p.kind),
+      )
+      if (plan) {
+        add(state.entities.filter((e) => state.buildQueues[e.id]?.includes(plan.id)).map((e) => e.id))
+        return
+      }
+    }
     if (
       a.touch &&
       manual &&
@@ -263,13 +304,14 @@ export function Battlefield(props: Props) {
     const double =
       hit && lastClick.current.id === hit.id && performance.now() - lastClick.current.at < 350
     lastClick.current = { id: hit?.id ?? -1, at: performance.now() }
-    if (hit && double && (!manual || hit.p === 0) && !building(hit.kind))
+    if (hit && double && (!manual || hit.p === 0) && (!building(hit.kind) || isFactory(hit.kind))) {
+      const half = buildingHalfSize(hit.kind)
       add(
         state.entities
-          .filter((u) => u.p === hit.p && u.kind === hit.kind && v.view.contains(u))
+          .filter((u) => u.p === hit.p && u.kind === hit.kind && v.view.contains(u, half))
           .map((u) => u.id),
       )
-    else add(hit ? [hit.id] : [])
+    } else add(hit ? [hit.id] : [])
   }
   return (
     <main className={'battlefield ' + (build ? 'placing' : '')}>

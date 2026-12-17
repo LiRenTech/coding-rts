@@ -11,6 +11,7 @@ type Definition = {
   seconds: number
   income: number // gold per second
   layer: Layer
+  footprint?: number // side length of a square building, in tiles
   target: 'none' | 'all' | 'surface' | 'air' | 'sea'
 }
 
@@ -21,11 +22,13 @@ const unarmed = {
   cooldown: 0,
   target: 'none',
 } as const
-const structure = { ...unarmed, layer: 'building', speed: 0 } as const
+const structure = { ...unarmed, layer: 'building', speed: 0, footprint: 3 } as const
+const tower = { ...structure, footprint: 2 } as const
 
 export const defs = {
   hq: {
     ...structure,
+    footprint: 5,
     name: '大本营',
     cost: 800,
     hp: 1550,
@@ -41,7 +44,7 @@ export const defs = {
   airfield: { ...structure, name: '空军工厂', cost: 480, hp: 580, seconds: 9 },
   port: { ...structure, name: '海军工厂', cost: 340, hp: 580, seconds: 8 },
   turret: {
-    ...structure,
+    ...tower,
     name: '机枪炮塔',
     cost: 180,
     hp: 420,
@@ -52,7 +55,7 @@ export const defs = {
     target: 'all',
   },
   cannon: {
-    ...structure,
+    ...tower,
     name: '远程火炮',
     cost: 320,
     hp: 340,
@@ -63,7 +66,7 @@ export const defs = {
     target: 'surface',
   },
   aa: {
-    ...structure,
+    ...tower,
     name: '防空导弹',
     cost: 220,
     hp: 350,
@@ -199,6 +202,16 @@ export const defs = {
 
 export type Kind = keyof typeof defs
 export const building = (kind: Kind) => defs[kind].layer === 'building'
+export const isTower = (kind: Kind) => kind === 'turret' || kind === 'cannon' || kind === 'aa'
+export const isFactory = (kind: Kind) => kind === 'factory' || kind === 'airfield' || kind === 'port'
+export function buildingHalfSize(kind: Kind) {
+  const def = defs[kind]
+  return def.layer === 'building' ? def.footprint / 2 : 0
+}
+export function footprintLabel(kind: Kind) {
+  const side = 2 * buildingHalfSize(kind)
+  return `${side}×${side}`
+}
 export const isBuilder = (kind: Kind) => kind === 'builder' || kind === 'builderShip'
 export const production: Partial<Record<Kind, Kind[]>> = {
   hq: ['builder'],

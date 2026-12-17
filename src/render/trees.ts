@@ -27,22 +27,22 @@ export function treeSize(species: Species, variant: number) {
 
 // Keep the same deep shadows but vary the colour of exposed leaves.
 const foliage = {
-  pine: ['#123c35', '#185343', '#267050', '#419358', '#78b65b'],
-  birch: ['#354e31', '#52732c', '#7c9b35', '#a7bd40', '#d5dc69'],
-  oak: ['#21432a', '#326130', '#4b8035', '#72a63c', '#afd458'],
-  willow: ['#1e503d', '#30704b', '#4f9154', '#87b854', '#bfda70'],
-  acacia: ['#514429', '#75602b', '#978530', '#bcaa3e', '#e4ce5d'],
-  palm: ['#164632', '#196438', '#339143', '#70b736', '#b6da55'],
-  banyan: ['#103f36', '#155c40', '#21834b', '#47a64d', '#91cb55'],
+  pine: ['#1c3835', '#254c42', '#366551', '#568665', '#87ac75'],
+  birch: ['#384b37', '#596e42', '#7a914f', '#a2b363', '#cfd589'],
+  oak: ['#293e31', '#3a5838', '#567441', '#799652', '#afc473'],
+  willow: ['#2a493e', '#40654e', '#5e865e', '#8ba967', '#bbce89'],
+  acacia: ['#4a402d', '#6c5c38', '#90804b', '#b3a25d', '#d7c37c'],
+  palm: ['#224137', '#29593f', '#498253', '#7aa454', '#b6ca77'],
+  banyan: ['#1c3a36', '#235343', '#377652', '#5c985f', '#96bb71'],
 }
 const warmLeaves = {
-  pine: ['#337947', '#5f9b48', '#98bb57'],
-  birch: ['#9b9432', '#c3b13d', '#ebd869'],
-  oak: ['#658635', '#93ae3d', '#c1d657'],
-  willow: ['#61984c', '#96bf51', '#d2dc71'],
-  acacia: ['#a17b2d', '#c4983a', '#e9c968'],
-  palm: ['#579735', '#93be34', '#cfd857'],
-  banyan: ['#338842', '#67ac43', '#a2cf57'],
+  pine: ['#456c4f', '#6b9059', '#99ae71'],
+  birch: ['#918952', '#b8a861', '#dccd87'],
+  oak: ['#6a7d4a', '#92a05b', '#bbca75'],
+  willow: ['#6b8b5a', '#96ad6b', '#c8d08b'],
+  acacia: ['#95754a', '#b69155', '#dcc180'],
+  palm: ['#65874a', '#91ab56', '#c4ca78'],
+  banyan: ['#477a4d', '#739b59', '#a0be72'],
 }
 
 export function paintTree(c: Ctx, species: Species, variant: number, r: () => number) {

@@ -3,8 +3,61 @@ import assert from 'node:assert/strict'
 import { buildingBox } from '../src/render/buildGrid'
 import { Viewport } from '../src/render/camera'
 import { Engine } from '../src/game/engine'
-import { W, H, distance } from '../src/game/model'
+import { building, buildingHalfSize, isFactory, structures } from '../src/game/catalog'
+import { createScenario } from '../src/game/scenario'
+import { W, H, MAX_PLAYERS, distance, buildingCenter } from '../src/game/model'
 import { turn, angularDelta, interpolateAngle } from '../src/game/angles'
+
+test('holding W accelerates continuously, then coasts to a stop on release', () => {
+  const view = new Viewport()
+  const frame = () => {
+    const y = view.center.y
+    view.step(1 / 60)
+    return y - view.center.y
+  }
+  view.setPanKey('w', true)
+  const first = frame()
+  assert.ok(first > 0 && frame() > first)
+  for (let i = 0; i < 30; i++) assert.ok(frame() > 0)
+  const full = frame()
+  view.setPanKey('w', false)
+  const coast = frame()
+  assert.ok(coast > 0 && coast < full && frame() < coast)
+  for (let i = 0; i < 60; i++) frame()
+  assert.equal(view.step(1 / 60), false)
+  assert.equal(view.center.x, W / 2)
+})
+
+test('W+A travels up-left at straight-line speed across frame rates and zoom levels', () => {
+  function travel(keys: string[], fps: number, zoom: number) {
+    const view = new Viewport()
+    const start = { ...view.center }
+    view.focus(start, zoom, true)
+    for (const key of keys) view.setPanKey(key, true)
+    for (let i = 0; i < fps / 2; i++) view.step(1 / fps)
+    return { x: (view.center.x - start.x) * view.size, y: (view.center.y - start.y) * view.size }
+  }
+  const straight = travel(['w'], 30, 1)
+  const diagonal = travel(['w', 'a'], 120, 2)
+  assert.ok(diagonal.x < 0 && Math.abs(diagonal.x - diagonal.y) < 1e-6)
+  assert.ok(Math.abs(Math.hypot(diagonal.x, diagonal.y) + straight.y) < 1e-6)
+  assert.deepEqual(travel(['w', 'arrowup', 's', 'a', 'arrowright'], 60, 1), { x: 0, y: 0 })
+})
+
+test('quick taps register and explicit camera controls cancel keyboard motion', () => {
+  const view = new Viewport()
+  view.setPanKey('arrowright', true)
+  view.setPanKey('arrowright', false)
+  assert.ok(view.step(1 / 60))
+  assert.ok(view.center.x > W / 2)
+  view.stopPan()
+  assert.equal(view.step(1 / 60), false)
+  view.setPanKey('a', true)
+  view.step(1 / 60)
+  view.overview(true)
+  assert.equal(view.step(1 / 60), false)
+  assert.deepEqual(view.center, { x: W / 2, y: H / 2 })
+})
 
 test('unit selection uses the current screen bounds after panning and zooming', () => {
   const view = new Viewport()
@@ -21,6 +74,20 @@ test('unit selection uses the current screen bounds after panning and zooming', 
   assert.ok(view.contains(right))
   view.focus(view.center, 4, true)
   assert.ok(!view.contains(right))
+})
+
+test('double-click selection includes partially visible factories but excludes off-screen ones', () => {
+  const view = new Viewport()
+  view.resize(640, 320)
+  view.focus({ x: 50, y: 50 }, 2, true)
+  assert.deepEqual(structures.filter(isFactory).sort(), ['airfield', 'factory', 'port'])
+  for (const kind of structures.filter(isFactory)) {
+    const half = buildingHalfSize(kind)
+    assert.ok(view.contains({ x: 61, y: 50 }, half))
+    assert.ok(!view.contains({ x: 62, y: 50 }, half))
+    assert.ok(view.contains({ x: 50, y: 44 }, half))
+    assert.ok(!view.contains({ x: 50, y: 43 }, half))
+  }
 })
 
 test('wide overview fits all edges, smooth zoom retains its mouse anchor', () => {
@@ -111,28 +178,43 @@ test('sidebar resizes keep manual zoom and camera focus, including an in-progres
   assert.equal(view.zoom, 2)
 })
 
-test('building frames follow tile edges during zoom, including the off-centre starting buildings', () => {
+test('initial bases and new buildings use identical tile-aligned frames at every zoom', () => {
   const view = new Viewport()
   view.resize(1050, 834)
   view.focus({ x: 56.5, y: 35.5 }, 1.5, true)
-  const site = { x: 64.5, y: 40.5 }
-  assert.equal(buildingBox(view, site, 'hq').width, 5 * view.size)
-  assert.equal(buildingBox(view, site, 'factory').width, 3 * view.size)
+  const sites = structures.map((kind) => ({ kind, ...buildingCenter(kind, { x: 64.35, y: 40.75 }) }))
+  for (let count = 2; count <= MAX_PLAYERS; count++) {
+    const { state } = createScenario(427681 + count, count)
+    const initial = state.entities.filter((e) => building(e.kind))
+    assert.equal(initial.length, 3 * count)
+    for (const { p, x, y } of initial.filter((e) => e.kind === 'hq')) {
+      const neighbours = initial.filter((e) => e.p === p && e.kind !== 'hq')
+      assert.equal(neighbours.length, 2)
+      for (const other of neighbours) {
+        assert.equal(Math.abs(other.x - x), 4)
+        assert.ok(Math.abs(other.y - y) <= 1)
+      }
+    }
+    for (const { kind, x, y } of initial) {
+      assert.deepEqual(buildingCenter(kind, { x, y }), { x, y })
+      sites.push({ kind, x, y })
+    }
+  }
   view.scaleTo(view.min, { x: 207, y: 390 })
   for (let i = 0; i < 70; i++) {
     view.step(1 / 60)
-    for (const [kind, point] of [
-      ['hq', { x: 56.5, y: 35.5 }],
-      ['factory', { x: 60.2, y: 35.75 }],
-      ['mine', { x: 53.05, y: 36.5 }],
-      ['turret', site],
-    ] as const) {
+    for (const point of sites) {
+      const { kind } = point
+      const side = kind === 'hq' ? 5 : ['turret', 'aa', 'cannon'].includes(kind) ? 2 : 3
       const box = buildingBox(view, point, kind)
+      assert.equal(box.width, side * view.size)
+      assert.equal(box.height, side * view.size)
       const start = view.position(box)
       const end = view.position({ x: box.x + box.width, y: box.y + box.height })
       for (const edge of [start.x, start.y, end.x, end.y])
         assert.ok(Math.abs(Math.round(edge) - edge) < 1e-7)
-      assert.ok(start.x < point.x && point.x < end.x && start.y < point.y && point.y < end.y)
+      assert.ok(Math.abs((start.x + end.x) / 2 - point.x) < 1e-7)
+      assert.ok(Math.abs((start.y + end.y) / 2 - point.y) < 1e-7)
     }
   }
 })

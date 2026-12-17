@@ -99,10 +99,10 @@ const fragment = `
     float crest = smoothstep(.32, .41, slope);
     float light = smoothstep(.63, .74, slope + .46 * chop + .45 * glint);
     float trough = smoothstep(.10, .29, -slope);
-    float shelf = clamp((base.g - .59) * 3.8, 0., 1.);
+    float shelf = clamp((base.g - .53) * 3.65, 0., 1.);
     vec3 water = base * (1. - .103 * trough + swell.r * .075);
-    water += vec3(.025, .06, .058) * face + vec3(.075, .135, .135) * crest;
-    water = mix(water, vec3(.82, .99, 1.), light * (.85 - .56 * shelf));
+    water += vec3(.033, .05, .052) * face + vec3(.086, .115, .118) * crest;
+    water = mix(water, vec3(.84, .94, .96), light * (.78 - .49 * shelf));
 
     // The green channel of the shelf palette falls with distance to land.
     // Advance the broken edge towards shore and let it wash out on the sand.

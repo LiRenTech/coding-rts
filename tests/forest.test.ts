@@ -45,10 +45,10 @@ function grove() {
   const forest = new Forest()
   forest.reset([...inside, ...outside])
   game.map.tiles[idx(site.x, site.y)] = Tile.Land
-  game.state.players[0].gold = 1000
+  game.state.players[0].gold = 2000
   const worker = game.state.entities.find((u) => u.p === 0 && u.kind === 'builder')!
   Object.assign(worker, { x: site.x, y: site.y - 3 })
-  const order = { type: 'build', id: worker.id, kind: 'turret', ...site } as const
+  const order = { type: 'build', id: worker.id, kind: 'mine', ...site } as const
   return { game, site, forest, inside, outside, order }
 }
 
@@ -65,12 +65,37 @@ test('only an accepted order clears the footprint, including crowns crossing chu
   game.order(0, order)
   const id = state.entities.at(-1)!.id
   forest.sync(state)
-  assert.deepEqual(state.clearedSites, [{ site: i, kind: 'turret' }])
+  assert.deepEqual(state.clearedSites, [{ site: i, kind: 'mine' }])
   assert.deepEqual(new Set(forest.clearing(id)?.trees), new Set(inside))
   assert.equal(forest.reveal(id, 0), 0)
   assert.equal(forest.reveal(id, 3), 1)
   forest.sync(state, true)
   assert.equal(forest.reveal(id, 0), 1)
+})
+
+test('a tower clears two tiles around a grid intersection, leaving the extra mine row intact', () => {
+  const { game, forest, order } = grove()
+  game.map.tiles.fill(Tile.Land)
+  const tower = { ...order, kind: 'aa', x: 96, y: 80 } as const
+  const pine = (dx: number): Tree => ({
+    x: tower.x * S + dx,
+    y: tower.y * S,
+    species: 'pine',
+    variant: 0,
+  })
+  const left = pine(-S + 1),
+    right = pine(S - 1),
+    extra = pine(2 * S - 1)
+  forest.reset([left, right, extra])
+  game.order(0, tower)
+  const first = game.state.entities.at(-1)!
+  forest.sync(game.state)
+  assert.deepEqual(new Set(forest.clearing(first.id)?.trees), new Set([left, right]))
+  first.hp = 0
+  game.step()
+  game.order(0, order)
+  forest.sync(game.state)
+  assert.deepEqual(forest.clearing(game.state.entities.at(-1)!.id)?.trees, [extra])
 })
 
 test('rebuilding a small site as an HQ also clears the outer cells of its footprint', () => {

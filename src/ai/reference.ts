@@ -59,6 +59,7 @@ export const entityFields: Field[] = [
 export const defFields: Field[] = [
   ['name, cost, hp', 'string, number, number', '中文名称、金币价格、最大生命值。'],
   ['layer', 'string', 'building 建筑、land 陆军、air 空军、sea 海军。'],
+  ['footprint', 'number', '建筑占地的边长，单位为格。仅建筑提供。'],
   ['speed, range', 'number', '移动速度（格/秒）、射程（格）。'],
   [
     'damage, cooldown',
@@ -99,7 +100,7 @@ export const commands: { title: string; help: string; examples: Order[] }[] = [
   },
   {
     title: '推进',
-    help: '前往指定位置，遇到射程内可攻击的敌人时停下交战，之后继续前进。',
+    help: '前往指定位置，沿途遇敌时优先交战，之后继续前进。空军攻击建筑时会在射程内展开。',
     examples: [{ type: 'advance', ids: [4, 5], x: 32, y: 24 }],
   },
   {
@@ -118,16 +119,16 @@ export const buildingKinds = (Object.keys(defs) as Kind[]).filter(building)
 export const factories = Object.keys(production) as Kind[]
 
 export const buildRules = [
-  '地图左上角为原点，x 向右、y 向下。坐标满足 0 ≤ x < width、0 ≤ y < height。建造时取所在格的中心。',
+  '地图左上角为原点，x 向右、y 向下。坐标满足 0 ≤ x < width、0 ≤ y < height。炮塔占 2×2 格，中心取最近的网格交点。大本营占 5×5 格，金矿和工厂占 3×3 格，中心取所在格的中心。',
   `开局有 1 名建造者 builder。大本营和陆军工厂可生产 builder，海军工厂可生产建造船 builderShip。两者都不能攻击，都能建造全部建筑，包括大本营。允许在施工范围外放置工地，建造单位自动赶到距建筑中心 ${BUILD_RANGE} 格内才开始施工。所有指定单位都无法到达施工范围时，指令无效且不扣费。`,
   '每个建造单位同时只能负责一处工地。多人协作时速度相加，两人同时施工用时减半。移动、停止、改派或被摧毁会中断该单位的施工，没人施工时保留进度。用 buildTarget 判断任务，避免中途改派。',
-  '海军工厂 port 只能建在水面，其他建筑只能建在平地。桥和高山不能建造。建筑数量不限。',
+  '海军工厂 port 的中心格必须是水面。大本营、金矿和其他工厂的中心格必须是平地。三种炮塔的四格都必须是平地。建筑数量不限。',
   '开局建筑已完工。新工地立即扣费并占地。建造中只有 1 点生命，受到伤害即被摧毁，不退金币。工地不产金、不攻击，也不能接收生产指令。',
   '统计已有建筑时要计入工地，避免重复建造。计算收入、可用工厂和防御能力时只统计 buildRemaining === 0 的建筑。',
   `大本营每秒产 ${defs.hq.income} 金币。单人施工时，金矿建造耗时 ${defs.mine.seconds} 秒，从完工后的下一次整秒结算起，每座每秒产 ${defs.mine.income} 金币。`,
-  `新建筑中心到每座已完工的敌方大本营的距离必须大于 ${HQ_PROTECTION_RADIUS} 格。两座建筑中心至少相距 2.6 格，其中有大本营时至少相距 3.2 格。`,
+  `新建筑中心到每座已完工的敌方大本营的距离必须大于 ${HQ_PROTECTION_RADIUS} 格。建筑可以贴边，占地不能重叠。`,
   `大本营顶部会自动狙击敌方陆军、海军、空军和建筑，单发伤害 ${defs.hq.damage}，冷却 ${defs.hq.cooldown / TICKS_PER_SECOND} 秒，无溅射。目标中心进入禁建区或落在圆周上即可被锁定，不能手动指定目标。`,
-  'canBuild 对已有同类己方工地只检查建造单位和可达性。新工地还会检查建筑类型、边界、地形、间距、禁建区和金币。它不会预扣金币，也看不到本次准备返回的指令。请自行扣减预算并避免重复选址。',
+  'canBuild 对已有同类己方工地只检查建造单位和可达性。新工地还会检查建筑类型、边界、地形、占地冲突、禁建区和金币。它不会预扣金币，也看不到本次准备返回的指令。请自行扣减预算并避免重复选址。',
 ]
 
 export const productionRules = `每座大本营或工厂最多排队 ${QUEUE_LIMIT} 个。每位玩家的部队上限为 ${CAP}，包括所有已出厂部队和排队中的单位，建筑本身不占人口。`

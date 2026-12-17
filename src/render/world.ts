@@ -1,17 +1,26 @@
 import 'pixi.js/prepare'
 import { Application, Container, RendererType, Sprite, Texture } from 'pixi.js'
 import { rotatingTop, interpolateAngle } from '../game/angles'
-import { planBuild } from '../game/construction'
+import { planRow } from '../game/construction'
 import { Viewport } from './camera'
-import { buildingBox, drawBuildingBox, drawBuildGrid, drawConstruction } from './buildGrid'
+import type { SelectionDrag } from './selection'
+import {
+  buildingBox,
+  drawBuildingBox,
+  drawBuildGrid,
+  drawBuildNumber,
+  drawConstruction,
+} from './buildGrid'
 import { CanvasWaves, Waves, waveStrength } from './waves'
 import { Forest } from './forest'
 import { CombatView } from './combat'
 import { DESTRUCTION_TICKS, destructionTick } from './destruction'
 import { drawGoals, positionAt } from './goals'
 import { art, chassisHalfSize, spriteScale, strategicIcon, type LayerArt } from './art'
+import { TankTracks } from './tracks'
+import { mineFrame, mineOverlay, type MineLayer } from './mine'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
-import { building, defs, type Kind } from '../game/catalog'
+import { building, buildingHalfSize, defs, isTower, type Kind } from '../game/catalog'
 import {
   W,
   H,
@@ -19,8 +28,6 @@ import {
   TICK_MS,
   colors,
   playerName,
-  idx,
-  cell,
   inside,
   BUILD_RANGE,
   isEnemyHQ,
@@ -50,12 +57,16 @@ type Piece = {
   shadow: Sprite
   top?: Sprite
   barrel?: Sprite
+  tracks?: TankTracks
+  mine?: Record<MineLayer, Sprite>
   icon: Sprite
   from: Entity
   to: Entity
   screen?: Point
 }
 function destroyPiece(p: Piece) {
+  p.mine?.machinery.destroy()
+  p.mine?.smoke.destroy()
   p.top?.destroy()
   p.barrel?.destroy()
   p.icon.destroy()
@@ -77,6 +88,9 @@ export class World {
   private combat = new CombatView()
   private shadows = new Container()
   private pieces = new Container()
+  // Exhaust crosses tile boundaries, so it must follow every building,
+  // regardless of the order in which neighbouring sites were built.
+  private exhaust = new Container()
   private symbols = new Container()
   private tokens = new Map<number, Piece>()
   private retiring = new Map<Piece, number>()
@@ -87,6 +101,7 @@ export class World {
   private ratio = 1
   private frame!: Frame
   private changed = 0
+  private moving = false
   private redraw = true
   private stopped = false
   private raf = 0
@@ -94,8 +109,9 @@ export class World {
   private waterFrame = -1
   private placementError = ''
   private elapsed = 0
-  drag?: { start: Point; end: Point }
+  drag?: SelectionDrag
   mouse?: Point
+  buildStart?: Point
   mark?: Point & { time: number; attack: boolean }
   constructor(
     private host: HTMLDivElement,
@@ -138,6 +154,7 @@ export class World {
       this.forest,
       this.shadows,
       this.pieces,
+      this.exhaust,
       this.symbols,
     )
     this.host.append(this.app.canvas, this.hud.canvas)
@@ -193,39 +210,83 @@ export class World {
   screen(pos: Point) {
     return this.view.screen(pos)
   }
-  inSelection(e: Entity, start: Point, end: Point) {
-    // A new simulation tick can arrive before the interpolated sprite is redrawn.
-    const piece = this.tokens.get(e.id)
-    const { x, y } = piece?.screen ?? this.screen(e)
-    const dx = x - clamp(x, Math.min(start.x, end.x), Math.max(start.x, end.x))
-    const dy = y - clamp(y, Math.min(start.y, end.y), Math.max(start.y, end.y))
-    // Keep large buildings precise so selecting troops beside them doesn't grab the base.
-    let radius = 3
-    if (!building(e.kind)) {
-      const half =
-        this.size < 9 && piece?.screen
-          ? piece.icon.width / 2
-          : chassisHalfSize(e.kind) * spriteScale(e.kind)
-      radius = Math.max(radius, half * this.view.zoom)
+  updateSelection() {
+    if (!this.drag) return
+    const { state, config } = this.frame
+    const manual = !config.watch && state.players[0].alive
+    const ids: number[] = []
+    for (const e of state.entities) {
+      if (manual && e.p !== 0) continue
+      // Use the same interpolated centres and zoom level as the displayed frame.
+      const piece = this.tokens.get(e.id)
+      const center = piece?.screen ?? this.screen(e)
+      const footprint = buildingHalfSize(e.kind)
+      const half = footprint
+        ? footprint * this.size
+        : Math.max(
+            3,
+            this.view.zoom *
+              (this.size < 9 && piece?.screen
+                ? piece.icon.width / 2
+                : chassisHalfSize(e.kind) * spriteScale(e.kind)),
+          )
+      if (this.drag.hits(center, half, footprint > 0)) ids.push(e.id)
     }
-    return dx * dx + dy * dy <= radius * radius
+    this.drag.update(ids)
   }
   refresh() {
     this.redraw = true
   }
-  private texture(kind: Kind, p: number, part: LayerArt | 'icon' = 'whole') {
+  private texture(kind: Kind, p: number, part: LayerArt | 'icon' = 'whole', left = 0, right = 0) {
     const paint = this.frame.config.slots[p].color
-    const key = kind + paint + part
+    // Four link positions per belt. All tanks of the same paint and size
+    // share at most 16 bodies, without adding any sprites to the scene.
+    const key = kind + paint + part + left + right
     if (!this.textures.has(key)) {
-      const t = Texture.from(part === 'icon' ? strategicIcon(kind, paint) : art(kind, paint, part))
+      const t = Texture.from(
+        part === 'icon' ? strategicIcon(kind, paint) : art(kind, paint, part, left, right),
+      )
       t.source.scaleMode = part === 'icon' ? 'linear' : 'nearest'
       this.textures.set(key, t)
     }
     return this.textures.get(key)!
   }
+  private drawBlueprint(kind: Kind, pos: Point, valid: boolean | 'planned', number?: number) {
+    const box = buildingBox(this.view, pos, kind)
+    const { x, y, width, height } = box
+    if (x + width < 0 || y + height < 0 || x > this.width || y > this.height) return
+    const c = this.hud
+    const planned = valid === 'planned'
+    if (width >= 12) {
+      c.save()
+      if (planned) {
+        c.fillStyle = '#102e42a8'
+        c.fillRect(x, y, width, height)
+      }
+      const sprite = this.texture(kind, 0).source.resource
+      const size = sprite.width * this.view.zoom * spriteScale(kind)
+      c.imageSmoothingEnabled = false
+      c.globalAlpha = planned ? 0.49 : valid ? 0.8 : 0.45
+      c.drawImage(sprite, x + (width - size) / 2, y + (height - size) / 2, size, size)
+      c.restore()
+    }
+    drawBuildingBox(c, box, valid)
+    if (number) drawBuildNumber(c, box, number, planned ? '#9ff6ed' : '#caff95')
+  }
+  private mineTexture(layer: MineLayer, frame: number) {
+    const key = layer + frame
+    let texture = this.textures.get(key)
+    if (!texture) {
+      texture = Texture.from(mineOverlay(layer, frame))
+      texture.source.scaleMode = 'nearest'
+      this.textures.set(key, texture)
+    }
+    return texture
+  }
   private make(e: Entity): Piece {
-    const split = rotatingTop(e.kind) || e.kind === 'heli'
-    const texture = this.texture(e.kind, e.p, split ? 'body' : 'whole')
+    const split = rotatingTop(e.kind) || e.kind === 'heli' || e.kind === 'bomber'
+    const mine = e.kind === 'mine' ? { machinery: new Sprite(), smoke: new Sprite() } : undefined
+    const texture = this.texture(e.kind, e.p, split || mine ? 'body' : 'whole')
     const unit = new Sprite(texture),
       shadow = new Sprite(texture)
     const top = split ? new Sprite(this.texture(e.kind, e.p, 'top')) : undefined
@@ -233,7 +294,7 @@ export class World {
     const icon = new Sprite(this.texture(e.kind, e.p, 'icon'))
     icon.anchor.set(0.5)
     const scale = spriteScale(e.kind)
-    for (const s of [unit, shadow, barrel, top])
+    for (const s of [unit, shadow, barrel, top, mine?.machinery, mine?.smoke])
       if (s) {
         s.anchor.set(0.5)
         s.scale.set(scale)
@@ -242,10 +303,15 @@ export class World {
     shadow.alpha = building(e.kind) ? 0.27 : 0.38
     this.shadows.addChild(shadow)
     this.pieces.addChild(unit)
+    if (mine) {
+      this.pieces.addChild(mine.machinery)
+      this.exhaust.addChild(mine.smoke)
+    }
     if (barrel) this.pieces.addChild(barrel)
     if (top) this.pieces.addChild(top)
     this.symbols.addChild(icon)
-    return { unit, shadow, icon, top, barrel, from: e, to: e }
+    const tracks = e.kind === 'tank' || e.kind === 'heavy' ? new TankTracks() : undefined
+    return { unit, shadow, icon, top, barrel, tracks, mine, from: e, to: e }
   }
   private clearGround() {
     this.painter?.terminate()
@@ -314,13 +380,14 @@ export class World {
     const newTick = mapChanged || f.state.tick !== previous?.tick || this.frame?.live !== f.live
     if (newTick) {
       this.changed = performance.now()
+      this.moving = false
       this.combat.update(
         !mapChanged && previous && previous.tick < f.state.tick ? previous : undefined,
         f.state,
       )
     }
     if (!f.speed && f.state.winner === null) this.changed = 0
-    if (this.frame?.build && !f.build) this.mouse = undefined
+    if (this.frame?.build && !f.build) this.mouse = this.buildStart = undefined
     this.frame = f
     if (mapChanged || !f.live || (previous && f.state.tick < previous.tick)) {
       for (const piece of this.retiring.keys()) destroyPiece(piece)
@@ -349,7 +416,11 @@ export class World {
           piece = this.make(e)
           this.tokens.set(e.id, piece)
         }
-        if (newTick) piece.from = piece.to
+        if (newTick) {
+          piece.from = piece.to
+          piece.tracks?.advance(piece.from, e)
+          if (piece.from.x !== e.x || piece.from.y !== e.y) this.moving = true
+        }
         piece.to = e
       }
     }
@@ -399,7 +470,8 @@ export class World {
     if (!this.redraw && !this.mark && waterFrame === this.waterFrame) return
     this.waterFrame = waterFrame
     this.redraw =
-      blend < 1 && (!far || this.frame.state.projectiles.length > 0 || this.frame.state.fx.length > 0)
+      blend < 1 &&
+      (!far || this.moving || this.frame.state.projectiles.length > 0 || this.frame.state.fx.length > 0)
     // Crossfade only in the short overlap. At either end a single terrain
     // texture and a single set of unit sprites participate in the draw.
     const detail = clamp((this.size - 7.5) / 3, 0, 1)
@@ -421,8 +493,8 @@ export class World {
     }
     this.ground.visible = alpha < 1
     this.forest.renderTrees(this.view, alpha)
-    this.pieces.visible = this.shadows.visible = detail > 0
-    this.pieces.alpha = this.shadows.alpha = detail
+    this.pieces.visible = this.shadows.visible = this.exhaust.visible = detail > 0
+    this.pieces.alpha = this.shadows.alpha = this.exhaust.alpha = detail
     this.symbols.visible = detail < 1
     this.symbols.alpha = 1 - detail
     const { state, live, config, selected, build, builders } = this.frame,
@@ -444,13 +516,15 @@ export class World {
     // pause still freezes every shard at the same point in its flight.
     const tail = state.winner === null ? 0 : (now - this.changed) / TICK_MS
     if (state.winner !== null && tail < DESTRUCTION_TICKS) this.redraw = true
-    const time = this.combat.prepare(state, blend) + tail
+    const simulationTime = this.combat.prepare(state, blend)
+    const time = simulationTime + tail
     for (const [piece, death] of this.retiring) {
       if (time < death && live) continue
       destroyPiece(piece)
       this.retiring.delete(piece)
     }
     const selectedSet = new Set(selected)
+    const sequence = new Map<number, number>()
     if (live) {
       if (build) {
         drawBuildGrid(c, this.view)
@@ -461,13 +535,23 @@ export class World {
       if (!config.watch) {
         for (const unit of builders)
           ring(unit, BUILD_RANGE, '#a5ed83', 1, build ? '#a5ed831c' : undefined)
+        // Shared sites have one label. Prefer the order of the selected crew.
+        const queues = Object.entries(state.buildQueues).sort(
+          ([a], [b]) => Number(selectedSet.has(+b)) - Number(selectedSet.has(+a)),
+        )
+        for (const [, queue] of queues)
+          queue?.forEach((id, i) => {
+            if (!sequence.has(id)) sequence.set(id, i + 1)
+          })
+        for (const plan of state.plans)
+          this.drawBlueprint(plan.kind, plan, 'planned', sequence.get(plan.id))
       }
       this.drawTowerRanges(selectedSet)
-      drawGoals(c, this.view, state.goals, selectedSet, this.tokens, blend)
+      drawGoals(c, this.view, state.goals, selectedSet, this.tokens, blend, simulationTime)
     }
     for (const e of state.entities) {
       const piece = this.tokens.get(e.id)!
-      const { unit, shadow, top, barrel, icon, from } = piece
+      const { unit, shadow, top, barrel, tracks, mine, icon, from } = piece
       const pos = positionAt(piece, blend)
       piece.screen = this.screen(pos)
       const { x, y } = piece.screen,
@@ -482,6 +566,10 @@ export class World {
       unit.visible = shadow.visible = visible && detail > 0
       if (top) top.visible = unit.visible
       if (barrel) barrel.visible = unit.visible
+      if (mine) {
+        mine.machinery.visible = unit.visible
+        mine.smoke.visible = unit.visible && live && !e.buildRemaining
+      }
       if (!visible) continue
       const selectedUnit = selectedSet.has(e.id)
       const progress = e.buildRemaining
@@ -494,7 +582,7 @@ export class World {
           e.kind === 'hq'
             ? clamp(s * 5.4, 16, 34)
             : building(e.kind)
-              ? clamp(s * 2.8, 6, 20)
+              ? clamp(s * (isTower(e.kind) ? 2 : 2.8), 6, 20)
               : e.kind === 'builder'
                 ? clamp(s * 1.3, 5, 10)
                 : clamp(s * 2, 5, 14)
@@ -511,25 +599,40 @@ export class World {
           if (top && barrel) top.alpha = barrel.alpha = alpha
         }
         unit.position.set(pos.x * S, pos.y * S)
-        if (e.kind === 'builder') {
-          unit.scale.x = shadow.scale.x = (Math.cos(e.angle) < 0 ? -1 : 1) * spriteScale(e.kind)
-        } else if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
+        if (mine) {
+          const frame = mine.smoke.visible ? mineFrame(simulationTime, e.id) : -1
+          mine.machinery.texture = this.mineTexture('machinery', frame)
+          mine.machinery.position.copyFrom(unit.position)
+          mine.machinery.alpha = unit.alpha
+          if (mine.smoke.visible) {
+            mine.smoke.texture = this.mineTexture('smoke', frame)
+            mine.smoke.position.copyFrom(unit.position)
+            mine.smoke.alpha = unit.alpha
+          }
+        }
+        if (!building(e.kind)) unit.rotation = interpolateAngle(from.angle, e.angle, blend)
+        if (tracks?.sample(blend))
+          unit.texture = this.texture(e.kind, e.p, 'body', tracks.left, tracks.right)
         if (top && barrel) {
-          const aim = interpolateAngle(from.aim, e.aim, blend)
+          const aim = rotatingTop(e.kind) ? interpolateAngle(from.aim, e.aim, blend) : unit.rotation
           const kick = (this.combat.kicks.get(e.id) ?? 0) * spriteScale(e.kind)
-          barrel.position.set(unit.x - Math.cos(aim) * kick, unit.y - Math.sin(aim) * kick)
+          // On the bomber these two layers are the port and starboard rails.
+          const right = this.combat.rightWing.has(e.id)
+          const recoil = right ? top : barrel
+          const fixed = right ? barrel : top
+          recoil.position.set(unit.x - Math.cos(aim) * kick, unit.y - Math.sin(aim) * kick)
+          fixed.position.copyFrom(unit.position)
           barrel.rotation = aim + (building(e.kind) ? Math.PI / 2 : 0)
-          top.position.copyFrom(unit.position)
           if (e.kind === 'heli') {
             top.rotation = this.elapsed * 13 + e.id
             if (this.frame.speed) this.redraw = true
           } else top.rotation = barrel.rotation
         }
-        const off = defs[e.kind].layer === 'air' ? 8 : e.kind === 'builder' ? 1.5 : 3
+        const off = defs[e.kind].layer === 'air' ? 6 : isTower(e.kind) ? 1.5 : building(e.kind) ? 3 : 1
         shadow.position.set(unit.x + off * 0.64, unit.y + off)
         shadow.rotation = unit.rotation
         if (!far && selectedUnit && !box)
-          ring(pos, e.kind === 'builder' ? 0.53 : 0.99, '#efffaf', 0.82, '#cefb6133')
+          ring(pos, e.kind === 'builder' ? 0.53 : 0.99, '#efffaf', 1, '#cefb6133')
       }
       if (e.kind === 'hq' && (live || s < 4.5)) {
         const by = box
@@ -576,15 +679,21 @@ export class World {
         c.fillText(text, x, by + 1)
       }
       if (e.buildRemaining) {
-        drawConstruction(c, box ?? buildingBox(this.view, pos, e.kind), progress)
+        const siteBox = box ?? buildingBox(this.view, pos, e.kind)
+        drawConstruction(c, siteBox, progress)
+        const number = sequence.get(e.id)
+        if (number && sequence.size > 1)
+          drawBuildNumber(c, siteBox, number, number === 1 ? '#ffcf70' : '#9ff6ed')
         continue
       }
       const hp = e.hp + (this.combat.pendingDamage.get(e.id) ?? 0)
       if (live && (!far || selectedUnit) && (hp < defs[e.kind].hp || selectedUnit || e.queue.length)) {
-        const w = clamp(s * (building(e.kind) ? 2.7 : e.kind === 'builder' ? 0.8 : 1.45), 18, 90)
-        const y1 = box
-          ? box.y - (e.queue.length ? 11 : 8)
-          : y - s * (e.kind === 'hq' ? 2.38 : building(e.kind) ? 1.65 : e.kind === 'builder' ? 0.7 : 1)
+        const half = buildingHalfSize(e.kind)
+        const span = half ? Math.min(2.7, 1.8 * half) : e.kind === 'builder' ? 0.8 : 1.45
+        const w = clamp(s * span, 18, 90)
+        const y1 = half
+          ? y - s * half - (e.queue.length ? 11 : 8)
+          : y - s * (e.kind === 'builder' ? 0.7 : 1)
         c.fillStyle = '#0e1922'
         c.fillRect(x - w / 2 - 1, y1 - 1, w + 2, 5)
         c.fillStyle = hp < defs[e.kind].hp * 0.3 ? '#ff714a' : color
@@ -603,9 +712,12 @@ export class World {
       const age = state.tick - fx.tick + blend
       c.globalAlpha = clamp(1 - age / 6, 0, 1)
       if (fx.type === 'construction') {
-        const box = buildingBox(this.view, fx, this.tokens.get(fx.source)?.to.kind)
-        c.fillStyle = colors[config.slots[fx.p].color] + '44'
-        c.fillRect(box.x, box.y, box.width, box.height)
+        const kind = this.tokens.get(fx.source)?.to.kind
+        if (kind) {
+          const box = buildingBox(this.view, fx, kind)
+          c.fillStyle = colors[config.slots[fx.p].color] + '44'
+          c.fillRect(box.x, box.y, box.width, box.height)
+        }
       } else ring(fx, 0.45 + age * 0.12, colors[config.slots[fx.p].color])
       c.globalAlpha = 1
     }
@@ -616,26 +728,40 @@ export class World {
     }
     let placementError = ''
     if (build && this.mouse && !this.drag) {
-      const p = this.position(this.mouse)
-      if (inside(p.x, p.y)) {
-        const snap = cell(idx(p.x, p.y)),
-          pt = this.screen(snap)
-        const plan = planBuild(this.frame, 0, {
-          type: 'build',
-          ids: builders.map((u) => u.id),
-          kind: build,
-          ...snap,
-        })
-        placementError = typeof plan === 'string' ? plan : ''
-        this.drawAttackRange(snap, defs[build].range, 0)
-        const sprite = this.texture(build, 0).source.resource
-        const size = sprite.width * this.view.zoom * spriteScale(build)
-        c.save()
-        c.imageSmoothingEnabled = false
-        c.globalAlpha = 0.8
-        c.drawImage(sprite, pt.x - size / 2, pt.y - size / 2, size, size)
-        c.restore()
-        drawBuildingBox(c, buildingBox(this.view, snap, build), !placementError)
+      const pointer = this.position(this.mouse)
+      const start = this.buildStart ?? pointer
+      if (inside(start.x, start.y)) {
+        const row = planRow(
+          this.frame,
+          {
+            type: 'build',
+            ids: builders.map((u) => u.id),
+            kind: build,
+            ...start,
+            end: this.buildStart ? pointer : undefined,
+          },
+          state.plans,
+        )
+        const last = row.at(-1)
+        if (last) this.drawAttackRange(last.pos, defs[build].range, 0)
+        let count = 0,
+          cost = 0
+        for (const item of row) {
+          if ('error' in item) {
+            placementError = item.error
+            this.drawBlueprint(build, item.pos, false)
+          } else {
+            if (!item.plan.existing) cost += defs[build].cost
+            count++
+            this.drawBlueprint(build, item.pos, true, row.length > 1 ? count : undefined)
+          }
+        }
+        if (count && row.length > 1) {
+          const skip = row.length - count
+          placementError = `${count} 座 · ${cost} 金，逐座扣费${skip ? ' · 跳过 ' + skip + ' 处' : ''} · 松开确认`
+        } else if (cost > state.players[0].gold) {
+          placementError = '点击规划 · 金币足够后自动开工 · 拖动成排'
+        }
       }
     }
     if (this.placementError !== placementError) {
@@ -644,12 +770,9 @@ export class World {
     }
     this.shadeMapEdges()
     if (this.drag) {
-      const { start: a, end: b } = this.drag
-      c.strokeStyle = '#dbffac'
-      c.fillStyle = '#b3f75e30'
-      c.lineWidth = 1.5
-      c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y)
-      c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
+      // Moving units and camera motion can change the set even while the pointer is still.
+      this.updateSelection()
+      this.drag.draw(c)
     }
   }
   // The HUD layer also masks shadows and effects protruding past the playable map.

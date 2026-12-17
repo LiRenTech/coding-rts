@@ -36,17 +36,18 @@ function tick() {
     }
   engine.step()
 }
-function schedule() {
+function schedule(previous = performance.now()) {
   clearTimeout(timer)
   if (!ready || !speed || engine.state.winner !== null) return
-  timer = setTimeout(
-    () => {
-      for (let i = 0; i < Math.max(1, speed / 2) && engine.state.winner === null; i++) tick()
-      self.postMessage(engine.snapshot())
-      schedule()
-    },
-    TICK_MS / Math.min(speed, 2),
-  )
+  // Schedule from the last deadline so script and pathfinding time doesn't
+  // extend every tick. Drop accumulated lag after a long stall or backgrounding.
+  const now = performance.now()
+  const deadline = Math.max(now, previous + TICK_MS / Math.min(speed, 2))
+  timer = setTimeout(() => {
+    for (let i = 0; i < Math.max(1, speed / 2) && engine.state.winner === null; i++) tick()
+    self.postMessage(engine.snapshot())
+    schedule(deadline)
+  }, deadline - now)
 }
 self.onmessage = async ({ data }: MessageEvent<SimulationRequest>) => {
   if (data.type === 'test') {

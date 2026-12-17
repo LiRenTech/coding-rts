@@ -9,6 +9,7 @@ import {
   Flag,
   ChevronRight,
   Hammer,
+  X,
 } from 'lucide-react'
 import { defs, production, building, isBuilder, structures, type Kind } from '../game/catalog'
 import {
@@ -53,6 +54,73 @@ interface Props {
   place: (k?: Kind) => void
   exit: () => void
 }
+function BuildQueues({
+  state,
+  units,
+  config,
+  focus,
+  send,
+}: Pick<Props, 'state' | 'units' | 'config' | 'focus' | 'send'>) {
+  // Show a shared queue once, even when the selection includes a whole crew.
+  const groups = new Map<string, { ids: number[]; queue: number[] }>()
+  for (const unit of units) {
+    const queue = state.buildQueues[unit.id]
+    if (!queue?.length) continue
+    const key = queue.join(',')
+    const group = groups.get(key)
+    if (group) group.ids.push(unit.id)
+    else groups.set(key, { ids: [unit.id], queue })
+  }
+  if (!groups.size) return null
+  const sites = new Map([...state.entities, ...state.plans].map((site) => [site.id, site]))
+  return (
+    <div className="build-queues">
+      {Array.from(groups.values(), ({ ids, queue }) => {
+        const first = sites.get(queue[0])!
+        const waiting = !('buildRemaining' in first)
+        return (
+          <section key={ids[0]}>
+            <h3>
+              建造队列 · {queue.length}
+              <small>
+                {waiting
+                  ? `等待开工 · 还差 ${defs[first.kind].cost - state.players[0].gold} 金`
+                  : ids.length > 1
+                    ? `${ids.length} 人协作`
+                    : '点击定位 · × 移除'}
+              </small>
+            </h3>
+            <div className="blueprints">
+              {queue.map((id, i) => {
+                const site = sites.get(id)!
+                const active = !i && !waiting
+                const label = `第 ${i + 1} 座${defs[site.kind].name}`
+                const status = 'buildRemaining' in site ? (active ? '施工中' : '待续建') : '规划中'
+                return (
+                  <div key={id} className={active ? 'active' : ''}>
+                    <button title={`定位${label} · ${status}`} onClick={() => focus(site)}>
+                      <b>{i + 1}</b>
+                      <img src={icon(site.kind, config.slots[0].color)} alt="" />
+                    </button>
+                    {!active && (
+                      <button
+                        title={`移除${label}`}
+                        onClick={() => send({ type: 'cancelBuild', ids, target: id })}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Match({
   hasWater,
   config,
@@ -68,7 +136,7 @@ export function Match({
 }: Props) {
   const manual = !config.watch && state.players[0].alive
   const { army, combat, builders, income, pending } = rows[0]
-  const preferredBuilder = builders.find((u) => state.goals[u.id]?.type !== 'build') ?? builders[0]
+  const preferredBuilder = builders.find((u) => !state.buildQueues[u.id]?.length) ?? builders[0]
   const remaining = Math.max(0, CAP - army.length - pending)
   const single = units.length === 1 ? units[0] : undefined
   const percent = single ? Math.floor(buildProgress(single) * 100) : 0
@@ -133,8 +201,14 @@ export function Match({
       <button
         className={'item ' + (build === kind ? 'chosen' : '')}
         key={kind}
-        disabled={dry || gold < cost || !count}
-        title={dry ? '这张地图没有水域，无法建造海军工厂' : undefined}
+        disabled={dry || !count}
+        title={
+          dry
+            ? '这张地图没有水域，无法建造海军工厂'
+            : !train && gold < cost
+              ? '可先规划，金币足够时自动开工'
+              : undefined
+        }
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)
           else if (single) send({ type: 'train', id: single.id, kind, count })
@@ -256,7 +330,9 @@ export function Match({
                       ? '建造中'
                       : crew.length
                         ? '赶往工地'
-                        : '施工暂停'}{' '}
+                        : Object.values(state.buildQueues).some((queue) => queue?.includes(single.id))
+                          ? '排队续建'
+                          : '施工暂停'}{' '}
                     {percent}%
                     {working > 0 && (
                       <>
@@ -309,6 +385,9 @@ export function Match({
             </div>
           </div>
         ) : null}
+        {manual && armySelection.length > 0 && (
+          <BuildQueues state={state} units={armySelection} config={config} focus={focus} send={send} />
+        )}
         {manual && factory ? (
           <section className="items">
             <h3>
@@ -356,7 +435,7 @@ export function Match({
             <h3>
               建造建筑<small>施工半径 {BUILD_RANGE} 格 · 圈外自动前往</small>
             </h3>
-            <p className="batch-hint">右键点击己方工地即可加入施工，多人协作更快。</p>
+            <p className="batch-hint">单击建一座，拖动建一排。新任务优先，右键工地可协作。</p>
             <div>{structures.map(row)}</div>
           </section>
         ) : manual && preferredBuilder && !units.length ? (
@@ -376,10 +455,19 @@ export function Match({
         {manual && armySelection.length > 0 && (
           <button
             className="secondary stop"
+            title={
+              armySelection.some((e) => state.buildQueues[e.id])
+                ? '停止施工并清空所选单位的队列，保留工地进度'
+                : undefined
+            }
             onClick={() => send({ type: 'stop', ids: armySelection.map((e) => e.id) })}
           >
             <Hand />
-            {armySelection.some((e) => state.goals[e.id]?.type === 'build') ? '停止施工' : '停止移动'}
+            {armySelection.some((e) => state.goals[e.id]?.type === 'build')
+              ? '停止施工'
+              : armySelection.some((e) => state.buildQueues[e.id])
+                ? '清空规划'
+                : '停止移动'}
           </button>
         )}
         <p className="help-text">

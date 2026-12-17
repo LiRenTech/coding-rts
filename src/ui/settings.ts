@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { colors, MAX_PLAYERS, controllers, type Config, type Slot } from '../game/model'
 import { sample } from '../ai/sample'
+import { defaultSelection, type SelectionRules } from '../render/selection'
 
 export const newSlot = (p: number): Slot => ({
   name: '',
@@ -68,4 +69,31 @@ export function useSettings() {
     }
   }, [config])
   return { config, change }
+}
+
+// Control preferences are independent of map seeds, saved scripts and match resets.
+const selectionKey = storage + '.selection'
+function loadSelection(): SelectionRules {
+  try {
+    const saved = JSON.parse(localStorage.getItem(selectionKey) ?? 'null')
+    const mode = (direction: keyof SelectionRules) => {
+      const value = saved?.[direction]
+      return value === 'contain' || value === 'intersect' ? value : defaultSelection[direction]
+    }
+    return { right: mode('right'), left: mode('left') }
+  } catch {
+    return defaultSelection
+  }
+}
+
+export function useSelectionRules() {
+  const [rules, setRules] = useState(loadSelection)
+  useEffect(() => {
+    try {
+      localStorage.setItem(selectionKey, JSON.stringify(rules))
+    } catch {
+      /* session only */
+    }
+  }, [rules])
+  return [rules, setRules] as const
 }

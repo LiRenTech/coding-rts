@@ -18,7 +18,7 @@ import {
   victoryRules,
 } from './ai/reference'
 import { mineExample, sample } from './ai/sample'
-import { defs, production, type Kind } from './game/catalog'
+import { defs, footprintLabel, production, type Kind } from './game/catalog'
 import { HQ_PROTECTION_RADIUS } from './game/model'
 import { portrait } from './render/art'
 import { CopyButton } from './ui/CopyButton'
@@ -232,7 +232,7 @@ function Orders() {
 function BuildExample() {
   const [distance, setDistance] = useState(24)
   const allowed = distance > HQ_PROTECTION_RADIUS
-  const color = allowed ? '#b5f56a' : '#ff9185'
+  const color = allowed ? '#b3d985' : '#ff9185'
   const siteX = 54.5 - distance
   const x = 20 + siteX * 6
   return (
@@ -298,7 +298,7 @@ function BuildExample() {
         state.canBuild(id, "mine", {siteX}, 19.5) → {String(allowed)}
       </output>
       <p>
-        假设 id 指向工地附近的己方建造者，地形、间距和金币都满足要求。敌方大本营在 (54.5,
+        假设 id 指向工地附近的己方建造者，地形、占地和金币都满足要求。敌方大本营在 (54.5,
         19.5)，红圈内和圆周上都不能建造。 部队可以进入，但距大本营中心 {HQ_PROTECTION_RADIUS}{' '}
         格时就会进入射程。
       </p>
@@ -322,6 +322,7 @@ function Catalog() {
             <th>名称 / kind</th>
             <th>金币</th>
             <th>生命</th>
+            <th>占地</th>
             <th>单人工期</th>
             <th>用途</th>
           </tr>
@@ -336,6 +337,7 @@ function Catalog() {
                 </th>
                 <td>{d.cost}</td>
                 <td>{d.hp}</td>
+                <td>{footprintLabel(kind)}</td>
                 <td>{d.seconds ? d.seconds + ' 秒' : '—'}</td>
                 <td>
                   {d.income > 0 && `每秒 +${d.income} 金币`}

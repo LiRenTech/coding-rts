@@ -23,6 +23,7 @@ function remainingTarget(enemies, home, army, defs) {
 // 优先找能立即开工的位置。附近建满后，直接选远处可达的工地。
 function findSite(state, kind, home, enemy, builder) {
   const { defs, canBuild, buildRange } = state
+  const half = defs[kind].footprint / 2
   const heading = Math.atan2(enemy.y - home.y, enemy.x - home.x)
   const exposed = !enemy.building && distance(home, enemy) <= defs[enemy.kind].range + 6
   const angle = heading + (defs[kind].damage && !exposed ? 0 : Math.PI)
@@ -31,8 +32,8 @@ function findSite(state, kind, home, enemy, builder) {
       for (let i = 0; i < 16; i++) {
         const offset = (i % 2 ? 1 : -1) * Math.ceil(i / 2)
         const a = angle + offset * Math.PI / 8
-        const x = Math.floor(center.x + Math.cos(a) * r) + 0.5
-        const y = Math.floor(center.y + Math.sin(a) * r) + 0.5
+        const x = Math.round(center.x + Math.cos(a) * r - half) + half
+        const y = Math.round(center.y + Math.sin(a) * r - half) + half
         if (end === buildRange && distance(builder, { x, y }) > buildRange) continue
         if (canBuild(builder.id, kind, x, y)) return { x, y }
       }

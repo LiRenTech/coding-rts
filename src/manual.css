@@ -3,7 +3,7 @@
   --text: #ecf2f8;
   --muted: #a0afbf;
   --line: #2c3845;
-  --accent: #b5f56a;
+  --accent: #b3d985;
   --panel: #161f2a;
   color: #c4d1dd;
   font:
@@ -135,8 +135,8 @@ button:hover {
 nav a[aria-current],
 .positions [aria-pressed='true'] {
   color: var(--accent);
-  background: #b5f56a12;
-  box-shadow: inset 0 0 0 1px #b5f56a32;
+  background: #b3d98512;
+  box-shadow: inset 0 0 0 1px #b3d98532;
 }
 nav select {
   display: none;

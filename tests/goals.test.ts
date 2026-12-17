@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Engine } from '../src/game/engine'
+import { createEntity } from '../src/game/scenario'
+import { buildingHalfSize } from '../src/game/catalog'
+import { constructionLink } from '../src/render/constructionLink'
 import { HQ_PROTECTION_RADIUS, idx, Tile, visibleTowerRange } from '../src/game/model'
 
 function match(watch: boolean) {
@@ -103,4 +106,30 @@ test('a manual attack pursues its chosen target and auto-target indicators do no
   assert.equal(e.snapshot().goals[unit.id], undefined)
   e.step()
   assert.equal(e.snapshot().goals[unit.id], undefined)
+})
+
+test('construction links follow the rotating hammer and jib and terminate inside the work site', () => {
+  const worker = { x: 0, y: 0 }
+  for (const kind of ['builder', 'builderShip'] as const) {
+    const east = constructionLink(worker, kind, 0, createEntity(3, 0, 'mine', { x: 5, y: 0 }))
+    const south = constructionLink(worker, kind, Math.PI / 2, createEntity(3, 0, 'mine', { x: 0, y: 5 }))
+    assert.ok(east.source.x > 0)
+    assert.equal(east.source.y > 0, kind === 'builder')
+    assert.ok(Math.abs(south.source.x + east.source.y) < 1e-8)
+    assert.ok(Math.abs(south.source.y - east.source.x) < 1e-8)
+    for (const building of ['turret', 'mine', 'hq'] as const) {
+      const half = buildingHalfSize(building)
+      for (const pos of [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: -3, y: 4 },
+        { x: 6, y: 0 },
+      ]) {
+        const site = createEntity(3, 0, building, pos)
+        const { source, contact } = constructionLink(worker, kind, Math.atan2(pos.y, pos.x), site)
+        assert.ok(Math.abs(contact.x - site.x) < half && Math.abs(contact.y - site.y) < half)
+        assert.ok(Math.hypot(contact.x - source.x, contact.y - source.y) > 0)
+      }
+    }
+  }
 })

@@ -1,9 +1,8 @@
 import { Container, Sprite, Texture } from 'pixi.js'
-import { defs } from '../game/catalog'
-import { cell, clamp, idx, TICKS_PER_SECOND, W, type Point, type State } from '../game/model'
+import { buildingHalfSize, defs } from '../game/catalog'
+import { buildingCenter, clamp, idx, TICKS_PER_SECOND, W, type Point, type State } from '../game/model'
 import { stream } from '../game/random'
 import { chassisHalfSize, spriteScale } from './art'
-import { buildingHalfSize } from './buildGrid'
 import type { Viewport } from './camera'
 import { canvas, OVERVIEW_PITCH, S, treeBrush } from './ground'
 import { treeSize, type Tree } from './trees'
@@ -146,7 +145,7 @@ export class Forest extends Container {
     // skipped between placement and destruction. Only recent orders make dust.
     while (this.sites < state.clearedSites.length) {
       const { site: i, kind } = state.clearedSites[this.sites++]
-      const site = cell(i)
+      const site = buildingCenter(kind, { x: i % W, y: Math.floor(i / W) })
       const trees = this.clearSite(site, buildingHalfSize(kind) * S)
       if (!trees.length) continue
       const fx = state.fx

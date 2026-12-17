@@ -1,6 +1,8 @@
-import type { Kind } from '../game/catalog'
-import { W, H, clamp, type Point } from '../game/model'
+import { buildingHalfSize, type Kind } from '../game/catalog'
+import { W, H, buildingCenter, clamp, type Point } from '../game/model'
 import type { Viewport } from './camera'
+
+export { buildingHalfSize }
 
 type Box = Point & { width: number; height: number }
 
@@ -39,29 +41,26 @@ export function drawBuildGrid(c: CanvasRenderingContext2D, view: Viewport) {
   c.restore()
 }
 
-// Tree clearing uses the actual footprint even when the strategic icon is larger.
-export const buildingHalfSize = (kind?: Kind) => (kind === 'hq' ? 2.5 : 1.5)
-
-// Round outward for the off-centre starting mine and factory.
-export function buildingBox(view: Viewport, pos: Point, kind?: Kind): Box {
-  const hq = kind === 'hq'
-  // At extreme zoom-out, also enclose the minimum-size strategic icon.
-  const half = Math.max(buildingHalfSize(kind), (hq ? 9 : 4) / view.size)
-  const left = Math.floor(pos.x - half),
-    top = Math.floor(pos.y - half)
+// The strategic icon has a minimum pixel size, but the footprint never grows.
+export function buildingBox(view: Viewport, pos: Point, kind: Kind): Box {
+  const center = buildingCenter(kind, pos)
+  const half = buildingHalfSize(kind)
+  const side = 2 * half * view.size
   return {
-    ...view.screen({ x: left, y: top }),
-    width: (Math.ceil(pos.x + half) - left) * view.size,
-    height: (Math.ceil(pos.y + half) - top) * view.size,
+    ...view.screen({ x: center.x - half, y: center.y - half }),
+    width: side,
+    height: side,
   }
 }
 
-export function drawBuildingBox(c: CanvasRenderingContext2D, box: Box, valid?: boolean) {
+export function drawBuildingBox(c: CanvasRenderingContext2D, box: Box, valid?: boolean | 'planned') {
   const { x, y, width, height } = box
-  const color = valid === undefined ? '#efffaf' : valid ? '#baff78' : '#ff6257'
+  const planned = valid === 'planned'
+  const color = planned ? '#99ece8' : valid === undefined ? '#efffaf' : valid ? '#baff78' : '#ff6257'
   c.save()
-  c.fillStyle = color + (valid === undefined ? '17' : '37')
+  c.fillStyle = planned ? '#378d9b42' : color + (valid === undefined ? '17' : '37')
   c.fillRect(x, y, width, height)
+  if (planned && width >= 16) c.setLineDash([4, 3])
   c.strokeStyle = '#101f28bc'
   c.lineWidth = 3.5
   c.strokeRect(x, y, width, height)
@@ -71,6 +70,7 @@ export function drawBuildingBox(c: CanvasRenderingContext2D, box: Box, valid?: b
   // Short corner brackets help the outline stand out on busy terrain.
   const arm = Math.min(12, width / 5, height / 5)
   if (arm >= 4) {
+    c.setLineDash([])
     c.lineWidth = 3
     c.beginPath()
     for (const dx of [-1, 1]) {
@@ -110,6 +110,27 @@ export function drawConstruction(c: CanvasRenderingContext2D, box: Box, progress
       c.fillRect(left + offset + 2, base + 1, 4, 2)
       c.fillRect(left + offset, base + 3, 4, 2)
     }
+  }
+  c.restore()
+}
+
+export function drawBuildNumber(c: CanvasRenderingContext2D, box: Box, number: number, color: string) {
+  if (box.width < 21) return
+  c.save()
+  c.font = 'bold 11px system-ui'
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  const label = String(number)
+  const width = Math.max(15, Math.ceil(c.measureText(label).width) + 6)
+  if (width <= box.width - 4) {
+    const x = Math.round(box.x) + 2,
+      y = Math.round(box.y) + 2
+    c.fillStyle = '#10202df2'
+    c.beginPath()
+    c.roundRect(x, y, width, 15, 4)
+    c.fill()
+    c.fillStyle = color
+    c.fillText(label, x + width / 2, y + 8)
   }
   c.restore()
 }

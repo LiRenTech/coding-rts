@@ -1,4 +1,4 @@
-import { building, defs, type Kind } from './catalog'
+import { building, defs, isTower, type Kind } from './catalog'
 import {
   areEnemies,
   distance,
@@ -23,14 +23,22 @@ type Profile = {
 
 export const profiles: Record<Attacker, Profile> = {
   hq: { style: 'tracer', speed: 160, splash: 0, muzzle: 2.38 },
-  turret: { style: 'tracer', speed: 26, splash: 0, muzzle: 1.65, burst: 3, ports: [-0.25, 0, 0.25] },
-  cannon: { style: 'arc', speed: 12, splash: 2.4, muzzle: 2.55 },
+  // The 2×2 emplacements are drawn at 16 pixels per tile.
+  turret: {
+    style: 'tracer',
+    speed: 26,
+    splash: 0,
+    muzzle: 14 / 16,
+    burst: 3,
+    ports: [-3 / 16, 0, 3 / 16],
+  },
+  cannon: { style: 'arc', speed: 12, splash: 2.4, muzzle: 15 / 16 },
   aa: {
     style: 'rocket',
     speed: 16,
     splash: 1.25,
-    muzzle: 1.33,
-    ports: [-0.7, 0.7, -1.08, 1.08, -0.32, 0.32],
+    muzzle: 11 / 16,
+    ports: [-6.5, 6.5, -9.5, 9.5, -3.5, 3.5].map((x) => x / 16),
   },
   tank: { style: 'shell', speed: 17, splash: 0, muzzle: 1 },
   heavy: { style: 'shell', speed: 15, splash: 1.35, muzzle: 1.1, ports: [-0.13, 0.13] },
@@ -50,6 +58,11 @@ export function validTarget(kind: Kind, other: Entity) {
   return a === 'all' || (a === 'surface' && b !== 'air') || a === b
 }
 
+export function portOffset(kind: Attacker, sequence: number) {
+  const { ports } = profiles[kind]
+  return ports ? ports[sequence % ports.length] : 0
+}
+
 export function launch(
   id: number,
   tick: number,
@@ -60,13 +73,13 @@ export function launch(
 ): Projectile {
   const kind = e.kind
   if (!armed(kind)) throw new Error('Cannot fire an unarmed unit')
-  const { muzzle, ports, burst = 1 } = profiles[kind]
+  const { muzzle, burst = 1 } = profiles[kind]
   const angle = Math.atan2(target.y - e.y, target.x - e.x)
   const cos = Math.cos(angle),
     sin = Math.sin(angle)
   // At point blank range keep the spawn on the near side of the target.
   const scale = Math.min(1, distance(e, target) / (muzzle + 0.65))
-  const offset = ports ? ports[sequence % ports.length] : 0
+  const offset = portOffset(kind, sequence)
   const start = {
     x: e.x + (cos * muzzle - sin * offset) * scale,
     y: e.y + (sin * muzzle + cos * offset) * scale,
@@ -88,7 +101,15 @@ export function launch(
 }
 
 const radius = (e: Entity) =>
-  e.kind === 'hq' ? 1.8 : building(e.kind) ? 1.18 : e.kind === 'builder' ? 0.27 : 0.58
+  e.kind === 'hq'
+    ? 1.8
+    : isTower(e.kind)
+      ? 0.8
+      : building(e.kind)
+        ? 1.18
+        : e.kind === 'builder'
+          ? 0.27
+          : 0.58
 
 // Earliest intersection along a complete tick segment. Testing only the two
 // endpoints would let fast projectiles skip a unit between adjacent frames.

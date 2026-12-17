@@ -94,7 +94,17 @@ try {
   assert.equal(await volume.inputValue(), '100')
   await volume.fill('35')
   await title('关闭音效')
+  const selectionRule = (direction, name) =>
+    page.getByRole('group', { name: direction }).getByRole('button', { name })
+  await title('设置')
+  await selectionRule('从左到右', '完全覆盖').click()
+  await selectionRule('从右到左', '碰撞框选').click()
+  await page.getByRole('dialog', { name: '设置' }).getByText('完成').click()
   await page.reload()
+  await title('设置')
+  assert.equal(await selectionRule('从左到右', '完全覆盖').getAttribute('aria-pressed'), 'true')
+  assert.equal(await selectionRule('从右到左', '碰撞框选').getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('Escape')
   await title('开启音效')
   await checkVolume(35)
   await page.waitForSelector('.stage canvas')
@@ -229,6 +239,30 @@ try {
   // A single, perfectly horizontal sweep crosses all three bodies but none of their centers.
   await drag('left', coords(3.6, 3.28), coords(-3, 3.28), 1)
   assert.match(await groups.innerText(), /小坦克.*×3/s)
+  await title('设置')
+  await click('恢复默认')
+  assert.equal(await selectionRule('从左到右', '碰撞框选').getAttribute('aria-pressed'), 'true')
+  assert.equal(await selectionRule('从右到左', '完全覆盖').getAttribute('aria-pressed'), 'true')
+  await snap('selection-settings')
+  await page.getByRole('dialog', { name: '设置' }).getByText('完成').click()
+  assert.ok(await page.getByTitle('继续', { exact: true }).isVisible())
+  // The same narrow strip touches three tanks but contains no complete bodies.
+  await page.mouse.move(...coords(4, 4.6))
+  await page.mouse.down()
+  await page.mouse.move(...coords(-3, 3.2))
+  await page.locator('.selection, .detail').waitFor({ state: 'detached' })
+  await snap('selection-contain')
+  await page.mouse.move(...coords(-3, 2.1))
+  await groups.filter({ hasText: '×3' }).waitFor()
+  await page.mouse.up()
+  await page.mouse.move(...coords(-3, 3.2))
+  await page.mouse.down()
+  await page.mouse.move(...coords(-0.5, 4.6))
+  await page.locator('.detail h3').filter({ hasText: '小坦克' }).waitFor()
+  await page.mouse.move(...coords(4, 4.6))
+  await groups.filter({ hasText: '×3' }).waitFor()
+  await snap('selection-intersect')
+  await page.mouse.up()
   await page.keyboard.down('Shift')
   await drag('left', coords(0.18, -4.7), coords(0.18, -3.5), 1)
   await page.keyboard.up('Shift')
@@ -250,7 +284,7 @@ try {
   await groups.filter({ hasText: '小坦克' }).click()
   assert.equal(await groups.count(), 1)
   assert.match(await groups.innerText(), /×3/)
-  await page.mouse.move(...coords(-4, 1.8))
+  await page.mouse.move(...coords(-4, 2.65))
   await page.mouse.down()
   await page.mouse.move(...coords(4, 4.5))
   await page.mouse.up()
@@ -291,7 +325,25 @@ try {
   await checkVolume(36)
   const completed = () =>
     page.evaluate(() => window.played.flatMap((s) => (s.completion ? [s.completion] : [])))
-  await page.mouse.click(...coords(3.7, 0.25))
+  const home = await page.evaluate(() =>
+    window.simulation.entities.find((unit) => unit.kind === 'hq' && unit.p === 0),
+  )
+  const checkFrame = (cx, cy, side) =>
+    page.waitForFunction(
+      ([x, y, half]) => {
+        const hud = document.querySelectorAll('.stage canvas')[1]
+        const c = hud.getContext('2d')
+        const alpha = (dx, dy) =>
+          c.getImageData(hud.width / 2 + (x + dx) * 24, hud.height / 2 + (y + dy) * 24, 1, 1).data[3]
+        return [-half, half].every((dx) => [-half, half].every((dy) => alpha(dx, dy) > 200))
+      },
+      [cx, cy, side / 2],
+    )
+  await page.mouse.click(...coords(-4, 1))
+  assert.match(await page.locator('.detail h3').innerText(), /金矿/)
+  await checkFrame(-4, 1, 3)
+  await page.mouse.click(...coords(4, 0))
+  await checkFrame(4, 0, 3)
   assert.ok(await page.locator('.item').filter({ hasText: '建造者' }).isEnabled())
   await page.locator('.item').filter({ hasText: '小坦克' }).click()
   await page.waitForSelector('.queue')
@@ -306,11 +358,7 @@ try {
         alpha(-8, -6) === 0 && [alpha(-8.5, -6), alpha(-8, -6.5)].every((a) => (show ? a > 10 : a === 0))
       )
     }, visible)
-  // At 150%, the HQ frame spans five cells. Its corners lie outside the old ellipse.
-  await page.waitForFunction(() => {
-    const hud = document.querySelectorAll('.stage canvas')[1]
-    return hud.getContext('2d').getImageData(hud.width / 2 - 60, hud.height / 2 - 60, 1, 1).data[3] > 200
-  })
+  await checkFrame(0, 0, 5)
   await checkGrid(false)
   assert.ok(await page.locator('.item').filter({ hasText: '建造者' }).isEnabled())
   assert.equal(await page.locator('.item').filter({ hasText: '机枪炮塔' }).count(), 0)
@@ -353,6 +401,28 @@ try {
   await page.waitForFunction(() =>
     window.simulation.entities.some((unit) => unit.p === 0 && unit.kind === 'turret' && unit.hp === 1),
   )
+  // Look between the worker and site, clear of the progress and health bars.
+  const checkWorkLink = (expected) =>
+    page.waitForFunction((visible) => {
+      const hud = document.querySelectorAll('.stage canvas')[1]
+      const pixels = hud
+        .getContext('2d')
+        .getImageData(hud.width / 2 - 72, hud.height / 2 - 136, 44, 58).data
+      let gold = 0
+      for (let i = 0; i < pixels.length; i += 4)
+        if (
+          pixels[i] > 215 &&
+          pixels[i + 1] > 150 &&
+          pixels[i + 1] < 220 &&
+          pixels[i + 2] < 125 &&
+          pixels[i + 3] > 165
+        )
+          gold++
+      return visible ? gold > 10 : gold === 0
+    }, expected)
+  await page.keyboard.press('Escape')
+  await page.locator('.detail').waitFor({ state: 'detached' })
+  await checkWorkLink(true)
   await page.mouse.click(...coords(-5, -5))
   const progress = page.getByRole('progressbar', { name: '建造进度' })
   assert.equal(await progress.getAttribute('aria-valuenow'), '0')
@@ -369,6 +439,7 @@ try {
   await page.waitForFunction(() => window.played.some((s) => s.completion === 'construction'))
   await title('暂停')
   await progress.waitFor({ state: 'detached' })
+  await checkWorkLink(false)
   await page.waitForFunction(() => window.strengthAnimated)
   assert.deepEqual(await completed(), ['ready', 'construction'])
   const tower = await page.evaluate(() =>
@@ -385,7 +456,9 @@ try {
       [cx - x, cy - y + radius * size, visible],
     )
   await page.locator('.detail small').filter({ hasText: '范围半径 7.5 格' }).waitFor()
-  await checkRange(coords(-5, -5), 24, true)
+  assert.ok(Number.isInteger(tower.x) && Number.isInteger(tower.y))
+  await checkFrame(tower.x - home.x, tower.y - home.y, 2)
+  await checkRange(coords(tower.x - home.x, tower.y - home.y), 24, true)
   await snap('tower-range')
   await page.mouse.move(...coords(2, 1))
   await page.mouse.wheel(0, -280)
@@ -397,9 +470,6 @@ try {
   await checkRange(overview(tower), pitch, true)
   await page.keyboard.press('Escape')
   await checkRange(overview(tower), pitch, false)
-  const home = await page.evaluate(() =>
-    window.simulation.entities.find((unit) => unit.kind === 'hq' && unit.p === 0),
-  )
   await page.mouse.click(...overview(home))
   await checkRange(overview(home), pitch, true, 16)
   await page.keyboard.press('Escape')
@@ -471,6 +541,8 @@ try {
   await page.waitForFunction(() => document.querySelector('.clock').innerText >= '00:04')
   await snap('move')
   await page.mouse.click(x + width / 2, y + height / 2 - 32 * 4)
+  // Blueprint buttons are available even when the site cannot yet be funded.
+  await page.waitForFunction(() => window.simulation.players[0].gold >= 480)
   await page.locator('.items').getByText('空军工厂').click()
   await title('暂停')
   const balance = await page.locator('.funds b').innerText()
@@ -857,6 +929,7 @@ try {
   await touch.close()
 
   const batch = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  batch.on('pageerror', (e) => errors.push(String(e)))
   await batch.addInitScript(() => {
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
@@ -883,13 +956,16 @@ try {
   assert.equal(await batch.getByRole('combobox', { name: 'P2 控制方式' }).innerText(), '中等 AI')
   assert.match(await batch.getByRole('combobox', { name: 'P4 控制方式' }).innerText(), /自编 AI/)
   await batch.locator('.stage canvas').first().waitFor()
-  await batch.locator('button.seed').click()
-  await batch.locator('.seed-bar input').fill('427681')
-  await batch.getByTitle('应用种子').click()
-  await batch.getByText('开始对局', { exact: true }).click()
-  await batch.getByTitle('暂停', { exact: true }).click()
-  await batch.waitForTimeout(950)
-  await batch.mouse.click(...coords(0, -4))
+  async function selectStartingBuilder() {
+    await batch.locator('button.seed').click()
+    await batch.locator('.seed-bar input').fill('427681')
+    await batch.getByTitle('应用种子').click()
+    await batch.getByText('开始对局', { exact: true }).click()
+    await batch.getByTitle('暂停', { exact: true }).click()
+    await batch.waitForTimeout(950)
+    await batch.mouse.click(...coords(0, -4))
+  }
+  await selectStartingBuilder()
   await batch.locator('.items button').filter({ hasText: '陆军工厂' }).click()
   await batch.mouse.click(...coords(5, -4))
   await batch.waitForFunction(() => !document.querySelector('.placing'))
@@ -905,27 +981,62 @@ try {
   await batch.getByTitle('继续', { exact: true }).click()
   await batch.locator('.items h3').filter({ hasText: '总队列 0 / 30' }).waitFor()
   await batch.getByTitle('暂停', { exact: true }).click()
+  // Pan the second factory beyond the top edge, then bring it back into view.
+  const offset = Math.round(height / 2) - 48
+  const [cx, cy] = coords(4, 0)
+  const panFactories = async (dy) => {
+    await batch.mouse.move(cx, cy - dy / 2)
+    await batch.mouse.down({ button: 'middle' })
+    await batch.mouse.move(cx, cy + dy / 2)
+    await batch.mouse.up({ button: 'middle' })
+  }
+  await panFactories(-offset)
+  await batch.mouse.dblclick(cx, cy - offset)
+  assert.match(await batch.locator('.detail h3').innerText(), /陆军工厂/)
+  await panFactories(offset)
+  await batch.mouse.dblclick(...coords(5, -4))
+  assert.match(await batch.locator('.selection').innerText(), /陆军工厂[\s\S]*×2/)
   assert.match(await tanks.innerText(), /×2[\s\S]*180/)
   await tanks.click()
   await batch.locator('.items h3').filter({ hasText: '总队列 2 / 30' }).waitFor()
+  assert.deepEqual(
+    await batch.evaluate(() =>
+      window.simulation.entities.filter((u) => u.p === 0 && u.kind === 'factory').map((u) => u.queue),
+    ),
+    [['tank'], ['tank']],
+  )
   await batch.keyboard.press('Escape')
   await batch.getByTitle('继续', { exact: true }).click()
   await batch.mouse.click(...coords(0, -4))
   const mine = batch.locator('.items button').filter({ hasText: '金矿' })
+  await batch.waitForFunction(() => window.simulation.players[0].gold >= 320)
   await mine.click()
   await batch.getByTitle('暂停', { exact: true }).click()
   const oldBalance = Number(await batch.locator('.funds b').innerText())
-  await batch.mouse.click(...coords(0, -6))
+  await batch.mouse.click(...coords(-4, -2))
   await batch
     .locator('.funds b')
     .filter({ hasText: String(oldBalance - 320) })
     .waitFor()
-  await batch.mouse.click(...coords(0, -6))
+  await batch.mouse.click(...coords(-4, -2))
   await batch.getByRole('progressbar', { name: '建造进度' }).waitFor()
   assert.equal(await batch.locator('.funds small').innerText(), '+15/秒')
   await batch.getByTitle('继续', { exact: true }).click()
   await batch.locator('.funds small').filter({ hasText: '+21/秒' }).waitFor()
   assert.match(await batch.locator('.detail small').innerText(), /400 \/ 400.*\+6 金\/秒/)
+  // The new mine sits flush above the starting one. The only motion on
+  // the upper mine's solid vent is the lower chimney's plume passing over it.
+  await batch.waitForFunction(() => !window.simulation.fx.some((f) => f.type === 'construction'))
+  await batch.getByTitle('暂停', { exact: true }).click()
+  const [mineX, mineY] = coords(-4, -2)
+  const vent = () => batch.screenshot({ clip: { x: mineX + 20, y: mineY + 18, width: 10, height: 8 } })
+  const beforeStep = await vent()
+  assert.ok(beforeStep.equals(await vent()), 'paused smoke must remain stationary')
+  const oldTick = await batch.evaluate(() => window.simulation.tick)
+  await batch.getByTitle('单步推进', { exact: true }).click()
+  await batch.waitForFunction((tick) => window.simulation.tick > tick, oldTick)
+  assert.ok(!beforeStep.equals(await vent()), 'smoke must pass in front of the later building')
+  await batch.getByTitle('继续', { exact: true }).click()
   // A distant order reserves a site, stop pauses it, and both workers can resume it.
   await batch.mouse.click(...coords(0, 0))
   await batch.locator('.items button').filter({ hasText: '建造者' }).click()
@@ -991,15 +1102,55 @@ try {
   assert.equal(Number(await batch.locator('.funds b').innerText()), shipBudget - 2100)
   assert.equal(await batch.locator('.item:enabled').count(), 0)
   assert.match(await batch.locator('.batch-hint').innerText(), /队列已满/)
-  await batch.mouse.click(...coords(3.7, 0.25))
+  await batch.mouse.click(...coords(4, 0))
   assert.equal(
     await batch.getByRole('button', { name: '单个', exact: true }).getAttribute('aria-pressed'),
     'true',
   )
+  // Verify real pointer capture, preview, release and re-selection on a fresh map.
+  await batch.reload()
+  await batch.locator('.stage canvas').first().waitFor()
+  await selectStartingBuilder()
+  const row = async (y, count) => {
+    await batch.locator('.items').getByText('机枪炮塔').click()
+    await batch.mouse.move(...coords(-5.5, y))
+    await batch.mouse.down()
+    await batch.mouse.move(...coords(-5.5 + (count - 1) * 2, y))
+    await batch
+      .locator('.toast')
+      .filter({ hasText: count + ' 座' })
+      .waitFor()
+    assert.equal(await batch.evaluate(() => window.simulation.plans.length), count === 5 ? 0 : 4)
+    await batch.mouse.up()
+    await batch.locator('.placing').waitFor({ state: 'detached' })
+  }
+  const orders = () => batch.evaluate(() => Object.values(window.simulation.buildQueues)[0])
+  await row(-6.5, 5)
+  await batch.locator('.build-queues h3').filter({ hasText: '建造队列 · 5' }).waitFor()
+  const initial = await orders()
+  await batch.getByTitle('单步推进', { exact: true }).click()
+  await batch.keyboard.press('Escape')
+  await batch.mouse.click(...coords(0, -4))
+  await row(-9.5, 3)
+  await batch.locator('.build-queues h3').filter({ hasText: '建造队列 · 8' }).waitFor()
+  assert.deepEqual((await orders()).slice(3), initial)
+  assert.equal(await batch.evaluate(() => window.simulation.plans.length), 6)
+  if (process.env.SCREENSHOTS) await batch.screenshot({ path: '/tmp/coding-building-queue.png' })
+  await batch.getByTitle('移除第 2 座机枪炮塔').click()
+  await batch.keyboard.press('Escape')
+  await batch.mouse.click(...coords(-1.5, -9.5))
+  await batch.locator('.build-queues h3').filter({ hasText: '建造队列 · 7' }).waitFor()
+  await batch.locator('.items').getByText('金矿').click()
+  await batch.mouse.click(...coords(6, -6))
+  await batch.getByText(/等待开工/).waitFor()
+  await batch.getByTitle('移除第 1 座金矿').click()
+  await batch.getByText('停止施工', { exact: true }).click()
+  await batch.waitForFunction(() => window.simulation.plans.length === 0)
+  assert.equal(await orders(), undefined)
   await batch.close()
   assert.deepEqual(errors, [])
   console.log(
-    'Browser checks passed: seeded map, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, remote and cooperative construction, production, alliances, API manual, prompt copy/paste, script trial and error copy, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
+    'Browser checks passed: seeded map, live directional selection and saved settings, mouse gestures, goal lines, building grid and selection frames, enemy HQ protection, remote and cooperative construction, drag-to-build queues, production, alliances, API manual, prompt copy/paste, script trial and error copy, QuickJS AI, observation, phone layout, sidebar, dropdowns, saved scripts and touch.',
   )
 } finally {
   await browser.close()

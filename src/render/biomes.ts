@@ -9,11 +9,11 @@ export function terrainColor(hex: string) {
 // with steppe, grass, then forest. Store the shaded colours in the
 // same byte order as ImageData so painting a pixel is a single table lookup.
 const gradient = [
-  [0x99969e, 0xe2ab5c],
-  [0xada795, 0xdcbc68],
-  [0x87ad65, 0x9bbb56],
-  [0x5b9d64, 0x70ae4e],
-  [0x387a67, 0x45834a],
+  [0x939498, 0xc5a171],
+  [0xa6a391, 0xc8b480],
+  [0x839e74, 0x9eab70],
+  [0x628d6e, 0x75965d],
+  [0x426f62, 0x4e7857],
 ]
 const palette = new Uint32Array(64 * 32 * 8)
 for (let wet = 0; wet < 64; wet++) {
