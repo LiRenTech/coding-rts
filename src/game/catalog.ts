@@ -13,7 +13,7 @@ type Definition = {
   layer: Layer
   footprint?: number // side length of a square building, in tiles
   repairPerSecond?: number
-  target: 'none' | 'all' | 'surface' | 'air' | 'sea'
+  target: 'none' | 'all' | 'surface' | 'air' | 'sea' | 'ground'
 }
 
 const unarmed = {
@@ -31,9 +31,9 @@ export const defs = {
     ...structure,
     footprint: 5,
     name: '大本营',
-    cost: 800,
+    cost: 0,
     hp: 1550,
-    seconds: 15,
+    seconds: 0,
     income: 9,
     range: 16,
     damage: 60,
@@ -66,7 +66,7 @@ export const defs = {
   },
   cannon: {
     ...tower,
-    name: '远程火炮',
+    name: '远程炮塔',
     cost: 320,
     hp: 340,
     seconds: 7,
@@ -130,6 +130,32 @@ export const defs = {
     target: 'surface',
     income: 0,
   },
+  aaTank: {
+    name: '防空坦克',
+    cost: 155,
+    hp: 135,
+    speed: 1.8,
+    range: 10,
+    damage: 34,
+    cooldown: 10,
+    seconds: 5,
+    layer: 'land',
+    target: 'air',
+    income: 0,
+  },
+  artillery: {
+    name: '远程火炮',
+    cost: 195,
+    hp: 70,
+    speed: 1.25,
+    range: 16.5,
+    damage: 54,
+    cooldown: 24,
+    seconds: 6,
+    layer: 'land',
+    target: 'surface',
+    income: 0,
+  },
   heli: {
     name: '直升机',
     cost: 175,
@@ -156,14 +182,27 @@ export const defs = {
     target: 'surface',
     income: 0,
   },
+  bombPlane: {
+    name: '轰炸机',
+    cost: 225,
+    hp: 185,
+    speed: 3,
+    range: 1.1,
+    damage: 78,
+    cooldown: 14,
+    seconds: 7,
+    layer: 'air',
+    target: 'ground',
+    income: 0,
+  },
   jet: {
-    name: '歼击机',
+    name: '拦截机',
     cost: 160,
-    hp: 130,
-    speed: 4.5,
+    hp: 105,
+    speed: 5.8,
     range: 7.5,
-    damage: 26,
-    cooldown: 8,
+    damage: 38,
+    cooldown: 5,
     seconds: 4,
     layer: 'air',
     target: 'air',
@@ -195,6 +234,19 @@ export const defs = {
     target: 'all',
     income: 0,
   },
+  destroyer: {
+    name: '驱逐舰',
+    cost: 170,
+    hp: 195,
+    speed: 3.1,
+    range: 8.5,
+    damage: 42,
+    cooldown: 6,
+    seconds: 5,
+    layer: 'sea',
+    target: 'sea',
+    income: 0,
+  },
   sub: {
     name: '潜艇',
     cost: 145,
@@ -211,6 +263,32 @@ export const defs = {
 } as const satisfies Record<string, Definition>
 
 export type Kind = keyof typeof defs
+export const BOMB_SEARCH_RANGE = 10
+export const trackedVehicle = (kind: Kind) =>
+  kind === 'tank' || kind === 'heavy' || kind === 'aaTank' || kind === 'artillery'
+
+export function canAttack(kind: Kind, other: Kind) {
+  const { target } = defs[kind]
+  const { layer } = defs[other]
+  if (other === 'jet') return target === 'air'
+  if (other === 'sub') return kind === 'sub' || kind === 'bombPlane'
+  if (kind === 'sub' && other === 'port') return true
+  if (target === 'ground') return layer === 'land' || layer === 'building'
+  return target === 'all' || (target === 'surface' && layer !== 'air') || target === layer
+}
+
+export function targetLabel(kind: Kind) {
+  if (kind === 'sub') return '全部海军、海军工厂'
+  return {
+    all: '除拦截机、潜艇外的所有目标',
+    surface: '陆军、水面舰船、建筑',
+    air: '全部空军',
+    ground: '陆军、建筑、潜艇',
+    sea: '水面舰船',
+    none: '无',
+  }[defs[kind].target]
+}
+
 export const building = (kind: Kind) => defs[kind].layer === 'building'
 export const isTower = (kind: Kind) => kind === 'turret' || kind === 'cannon' || kind === 'aa'
 export const isFactory = (kind: Kind) => kind === 'factory' || kind === 'airfield' || kind === 'port'
@@ -225,9 +303,9 @@ export function footprintLabel(kind: Kind) {
 export const isBuilder = (kind: Kind) => kind === 'builder' || kind === 'builderShip'
 export const production: Partial<Record<Kind, Kind[]>> = {
   hq: ['builder'],
-  factory: ['tank', 'heavy', 'builder'],
-  airfield: ['heli', 'bomber', 'jet'],
-  port: ['ship', 'cruiser', 'sub', 'builderShip'],
+  factory: ['tank', 'heavy', 'aaTank', 'artillery', 'builder'],
+  airfield: ['heli', 'bomber', 'bombPlane', 'jet'],
+  port: ['ship', 'cruiser', 'destroyer', 'sub', 'builderShip'],
 }
 export const structures: Kind[] = [
   'mine',
@@ -238,5 +316,4 @@ export const structures: Kind[] = [
   'cannon',
   'aa',
   'repairTower',
-  'hq',
 ]

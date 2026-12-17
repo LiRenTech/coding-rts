@@ -1,5 +1,5 @@
 import { W, H, idx, cell, Tile, distance, type Terrain } from './model'
-import { landforms, SEA_LANE } from './landforms'
+import { landforms, SEA_LANE, volcanism } from './landforms'
 import { noise, stream } from './random'
 import { connectStarts } from './crossings'
 
@@ -83,6 +83,7 @@ export function generate(seed: number, count: number): Terrain {
   const starts = startingPoints(tiles, count, seed, seaLane)
   const map = { tiles, starts, seed, seaLane, bridgeAxis: new Map<number, number>() }
   clearBases(map)
+  volcanism(map)
   connectStarts(map)
   return map
 }

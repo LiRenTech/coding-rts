@@ -12,7 +12,15 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { defs, production, building, isBuilder, structures, type Kind } from '../game/catalog'
+import {
+  defs,
+  production,
+  building,
+  isBuilder,
+  structures,
+  targetLabel,
+  type Kind,
+} from '../game/catalog'
 import {
   colors,
   playerName,
@@ -217,7 +225,9 @@ export function Match({
               ? '可先规划，金币足够时自动开工'
               : kind === 'repairTower'
                 ? `半径 ${defs.repairTower.range} 格 · 每秒维修 ${defs.repairTower.repairPerSecond} 生命或协助一处施工`
-                : undefined
+                : defs[kind].damage > 0
+                  ? `可攻击：${targetLabel(kind)} · 射程 ${defs[kind].range} 格`
+                  : undefined
         }
         onClick={() => {
           if (building(kind)) place(build === kind ? undefined : kind)

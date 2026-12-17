@@ -61,6 +61,9 @@ test('only an accepted order clears the footprint, including crowns crossing chu
   forest.sync(state)
   assert.deepEqual(state.clearedSites, [])
   game.map.tiles[i] = Tile.Land
+  game.order(0, { ...order, kind: 'hq' })
+  forest.sync(state)
+  assert.deepEqual(state.clearedSites, [])
   game.order(0, order)
   game.order(0, order)
   const id = state.entities.at(-1)!.id
@@ -96,19 +99,6 @@ test('a tower clears two tiles around a grid intersection, leaving the extra min
   game.order(0, order)
   forest.sync(game.state)
   assert.deepEqual(forest.clearing(game.state.entities.at(-1)!.id)?.trees, [extra])
-})
-
-test('rebuilding a small site as an HQ also clears the outer cells of its footprint', () => {
-  const { game, forest, order, outside } = grove()
-  game.order(0, order)
-  forest.sync(game.state)
-  game.state.entities.at(-1)!.hp = 0
-  game.step()
-  game.order(0, { ...order, kind: 'hq' })
-  forest.sync(game.state)
-  const hq = game.state.entities.at(-1)!
-  assert.equal(hq.kind, 'hq')
-  assert.ok(forest.clearing(hq.id)?.trees.includes(outside[0]))
 })
 
 test('a tall pine and a broad oak overhang the site while nearby saplings stay standing', () => {

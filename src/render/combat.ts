@@ -1,4 +1,4 @@
-import { portOffset, profiles } from '../game/projectiles'
+import { BOMB_FALL_TICKS, portOffset, profiles } from '../game/projectiles'
 import { building } from '../game/catalog'
 import { Destructions } from './destruction'
 import {
@@ -25,7 +25,10 @@ const kicks: Partial<Record<Attacker, [number, number]>> = {
   aa: [1.8, 2.2],
   tank: [4.5, 2.8],
   heavy: [5.5, 3.5],
+  aaTank: [2, 2.2],
+  artillery: [6, 4.5],
   ship: [5, 3.1],
+  destroyer: [3.5, 2.5],
   cruiser: [2, 2.2],
   heli: [2.8, 1.65],
   bomber: [4, 3.2],
@@ -54,7 +57,7 @@ export function flightPose(p: Projectile, previous: Projectile | undefined, blen
 function flash(c: Pen, shot: Shot, size: number, age: number) {
   const { style } = profiles[shot.kind]
   const t = age / (style === 'tracer' ? 0.85 : 1.45)
-  if (t >= 1 || style === 'torpedo') return
+  if (t >= 1 || style === 'seaMine' || style === 'bomb') return
   const r = Math.max(2, size * (style === 'arc' ? 0.85 : style === 'tracer' ? 0.37 : 0.54))
   c.rotate(shot.angle)
   c.scale(r * (1 - t * 0.6), r * (1 - t * 0.6))
@@ -96,22 +99,33 @@ function projectile(c: Pen, p: Projectile, size: number, age: number, color: num
     bar(-9 * tail, -1, 9 * tail, 2, '#ffb32a')
     bar(-3, -1.5, 5, 3, '#fff9ac')
     bar(0, -1, 3, 2, '#fff')
-  } else if (style === 'rocket' || style === 'torpedo') {
-    const water = style === 'torpedo'
+  } else if (style === 'bomb') {
+    bar(-6, -4, 3, 8, '#182530')
+    bar(-4, -3, 9, 6, '#172331')
+    bar(-3, -2, 7, 4, '#566677')
+    bar(1, -2, 2, 4, '#ffd369')
+  } else if (style === 'seaMine') {
+    bar(-16 * tail, -1, 16 * tail, 2, '#c1f5f78a')
+    bar(-6, -1, 12, 2, '#163848')
+    bar(-1, -6, 2, 12, '#163848')
+    bar(-4, -4, 8, 8, '#102938')
+    bar(-3, -3, 6, 6, '#387381')
+    bar(0, -1, 2, 2, '#d6ffff')
+  } else if (style === 'rocket') {
     for (let j = 0; j < 7; j++) {
       const d = (j + ((age * 2) % 1)) * 4
       if (d > 28 * tail) break
       const w = 2 + j * 0.55
       const offset = Math.sin(p.id + j * 3.5) * j * 0.47
-      bar(-5 - d, offset - w / 2, w, w, water ? '#c0fbff90' : '#dbe3da75')
+      bar(-5 - d, offset - w / 2, w, w, '#dbe3da75')
     }
-    bar(-10, -1, 7, 2, water ? '#77eaf9' : '#ff8328')
+    bar(-10, -1, 7, 2, '#ff8328')
     bar(-8, -0.7, 4, 1.4, '#fff5a2')
     bar(-6, -3, 3, 6, '#243443')
     bar(-4, -2, 9, 4, '#203347')
-    bar(-4, -1, 9, 2, water ? '#70f2ff' : '#fffbe3')
+    bar(-4, -1, 9, 2, '#fffbe3')
     bar(-3, -1.5, 2, 3, colors[color])
-    bar(3, -1, 3, 2, water ? '#c8ffff' : '#fc5939')
+    bar(3, -1, 3, 2, '#fc5939')
   } else {
     if (style === 'arc') c.scale(1.35, 1.35)
     bar(-13 * tail, -1.6, 13 * tail, 3.2, '#ff9c3680')
@@ -130,7 +144,7 @@ function burst(c: Pen, fx: Effect, size: number, age: number) {
   const impact = fx.type === 'impact' ? profiles[fx.projectile.kind] : undefined
   const t = age / (!impact ? 5.5 : impact.splash ? 4.4 : 2.4)
   if (t >= 1) return
-  const water = impact?.style === 'torpedo'
+  const water = impact?.style === 'seaMine'
   const radius = Math.max(3, size * (impact ? impact.splash || 0.53 : 1.5))
   const spread = radius * (1 - (1 - t) ** 3)
   const large = !impact || impact.splash > 0
@@ -216,6 +230,10 @@ export class CombatView {
       const start = Math.max(this.fromTick, p.tick)
       const t = end <= start ? 1 : clamp((time - start) / (end - start), 0, 1)
       const pose = flightPose(p, this.previous.get(p.id), t)
+      if (profiles[p.kind].style === 'bomb') {
+        pose.lift = 1.3 * (1 - clamp((time - p.tick) / BOMB_FALL_TICKS, 0, 1) ** 2)
+        pose.angle = Math.PI / 2
+      }
       const { x, y } = view.screen(pose)
       if (!visible(x, y)) return
       c.save()

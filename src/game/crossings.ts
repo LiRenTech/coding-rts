@@ -9,7 +9,7 @@ export function connectStarts({ tiles, starts, seaLane, bridgeAxis }: Terrain) {
   )
   const offsets = [0, 1, W, W + 1]
   const cost = new Uint8Array(tiles.length)
-  const weights = [1, 16, 9, 1]
+  const weights = [1, 16, 9, 1, 24]
   function update(i: number) {
     cost[i] = Math.max(
       weights[tiles[i]],
@@ -32,7 +32,7 @@ export function connectStarts({ tiles, starts, seaLane, bridgeAxis }: Terrain) {
       bridgeAxis.set(b, axis)
     }
     for (const j of [a, b]) {
-      if (tiles[j] !== Tile.Water && tiles[j] !== Tile.Rock) continue
+      if (tiles[j] === Tile.Land || tiles[j] === Tile.Bridge) continue
       tiles[j] = tiles[j] === Tile.Water ? Tile.Bridge : Tile.Land
       for (const delta of offsets) if (cost[j - delta]) update(j - delta)
     }

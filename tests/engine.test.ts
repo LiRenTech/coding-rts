@@ -69,7 +69,7 @@ test('only the correct producers can train construction units and both consume p
   assert.equal(e.state.entities.filter((u) => u.p === 0 && u.kind === 'builderShip').length, 1)
 })
 
-test('either construction unit can start every building across a shoreline', () => {
+test('either construction unit can start every buildable structure across a shoreline', () => {
   for (const kind of ['builder', 'builderShip'] as const) {
     const e = game(2)
     const worker = builder(e)
@@ -464,7 +464,7 @@ test('all new buildings have 1 HP until their last construction tick, unlike sta
   const home = map.starts[0]
   const sites = structures.map((kind, index) => {
     const site = {
-      x: home.x - 10 + 3 * index + (kind === 'hq' ? 1 : 0),
+      x: home.x - 10 + 3 * index,
       y: home.y + (kind === 'repairTower' ? defs.repairTower.range : -6),
     }
     const worker = addWorker(engine, site.x, site.y + 2)
@@ -680,8 +680,12 @@ test('batch production charges once per eligible factory and respects both capac
 test('one train order fills the same 15 slots for land, air and every naval unit', () => {
   for (const [source, kind] of [
     ['factory', 'tank'],
+    ['factory', 'aaTank'],
+    ['factory', 'artillery'],
     ['airfield', 'heli'],
+    ['airfield', 'bombPlane'],
     ['port', 'ship'],
+    ['port', 'destroyer'],
     ['port', 'cruiser'],
     ['port', 'sub'],
     ['port', 'builderShip'],

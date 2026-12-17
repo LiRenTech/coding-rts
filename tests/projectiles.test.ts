@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defs, type Kind } from '../src/game/catalog'
+import { canAttack, defs, type Kind } from '../src/game/catalog'
 import { Engine } from '../src/game/engine'
 import { HQ_PROTECTION_RADIUS, type Attacker, type Projectile, type State } from '../src/game/model'
-import { advance, launch, profiles } from '../src/game/projectiles'
+import { advance, BOMB_FALL_TICKS, launch, profiles } from '../src/game/projectiles'
 import { createEntity } from '../src/game/scenario'
 import { CombatView, flightPose, recoilAt } from '../src/render/combat'
 
@@ -40,7 +40,7 @@ test('all attacking units launch visible projectiles before damage, even at clos
     const type = defs[kind].target
     const { engine, source, target } = arena(
       kind,
-      type === 'air' ? 'heli' : type === 'sea' ? 'sub' : 'mine',
+      type === 'air' ? 'heli' : type === 'sea' ? 'ship' : 'mine',
     )
     target.x = 11
     engine.step()
@@ -49,11 +49,86 @@ test('all attacking units launch visible projectiles before damage, even at clos
     assert.equal(bullet.kind, kind)
     assert.equal(bullet.target, target.id)
     assert.ok(engine.state.fx.some((f) => f.type === 'shot' && f.source === source.id))
+    if (kind === 'bombPlane') {
+      for (let tick = 1; tick < BOMB_FALL_TICKS; tick++) {
+        engine.step()
+        assert.equal(target.hp, defs.mine.hp)
+      }
+    }
     engine.step()
     assert.equal(target.hp, defs[target.kind].hp - bullet.damage, kind)
     assert.ok(!engine.state.projectiles.includes(bullet))
     assert.ok(engine.state.fx.some((f) => f.type === 'impact' && f.projectile.id === bullet.id))
   }
+})
+
+test('specialist target lists apply in both directions, including naval factories', () => {
+  const kinds = Object.keys(defs) as Kind[]
+  const targets = (source: Kind) => kinds.filter((kind) => canAttack(source, kind))
+  const attackers = (target: Kind) => kinds.filter((kind) => canAttack(kind, target))
+  const air = kinds.filter((kind) => defs[kind].layer === 'air')
+  assert.deepEqual(attackers('jet'), ['aa', 'aaTank', 'jet'])
+  assert.deepEqual(attackers('sub'), ['bombPlane', 'sub'])
+  for (const kind of attackers('jet')) assert.deepEqual(targets(kind), air)
+  assert.ok(kinds.every((kind) => kind === 'jet' || defs[kind].speed < defs.jet.speed))
+  assert.deepEqual(targets('destroyer'), ['builderShip', 'ship', 'cruiser', 'destroyer'])
+  assert.deepEqual(targets('sub'), ['port', ...targets('destroyer'), 'sub'])
+  assert.deepEqual(
+    targets('bombPlane'),
+    kinds.filter(
+      (kind) => defs[kind].layer === 'building' || defs[kind].layer === 'land' || kind === 'sub',
+    ),
+  )
+})
+
+test('protected units cannot be ordered as targets, block rounds or take incidental splash', () => {
+  for (const [victim, protectedKind] of [
+    ['tank', 'sub'],
+    ['heli', 'jet'],
+  ] as const) {
+    const { engine, source, target } = arena('cruiser', victim)
+    const immune = unit(9, protectedKind, target.x - 0.85)
+    engine.state.entities.push(immune)
+    engine.order(0, { type: 'attack', ids: [source.id], target: immune.id })
+    assert.equal(engine.snapshot().goals[source.id], undefined)
+    engine.step()
+    const shot = engine.state.projectiles.find((projectile) => projectile.p === 0)!
+    assert.equal(shot.target, target.id)
+    finish(shot, engine.state)
+    assert.equal(target.hp, defs[victim].hp - shot.damage)
+    assert.equal(immune.hp, defs[protectedKind].hp)
+  }
+})
+
+test('mobile AA tracks moving aircraft and splashes only nearby enemy air units', () => {
+  const { engine, source, target } = arena('aaTank', 'jet')
+  const rocket = launch(1, 0, source, target, 0, 0)
+  target.y += 3
+  const wing = unit(11, 'heli', target.x + 1, target.y)
+  const ally = unit(12, 'heli', target.x, target.y, 2)
+  const ground = unit(13, 'tank', target.x, target.y)
+  engine.state.entities.push(wing, ally, ground)
+  finish(rocket, engine.state)
+  assert.equal(rocket.dest.y, target.y)
+  assert.equal(target.hp, defs.jet.hp - defs.aaTank.damage)
+  assert.ok(wing.hp < defs.heli.hp)
+  assert.equal(ally.hp, defs.heli.hp)
+  assert.equal(ground.hp, defs.tank.hp)
+})
+
+test('artillery fires over a screen and trades speed and armor for range and splash', () => {
+  const { engine, source, target } = arena('artillery', 'tank')
+  target.x = source.x + defs.artillery.range
+  const screen = unit(11, 'tank', source.x + 5)
+  const neighbor = unit(12, 'heavy', target.x + 1.5)
+  engine.state.entities.push(screen, neighbor)
+  const shell = launch(1, 0, source, target, 0, 0)
+  finish(shell, engine.state)
+  assert.equal(screen.hp, defs.tank.hp)
+  assert.equal(target.hp, defs.tank.hp - shell.damage)
+  assert.ok(neighbor.hp < defs.heavy.hp)
+  assert.ok(defs.artillery.range > defs.heavy.range && defs.artillery.speed < defs.heavy.speed)
+  assert.ok(defs.artillery.hp < defs.tank.hp)
 })
 
 test('HQ locks onto enemy centres exactly within its construction exclusion circle', () => {
@@ -215,7 +290,7 @@ test('destroying the source does not erase its shot and overkill counts only onc
   )
 })
 
-test('lost targets leave a final destination and torpedoes ignore non-naval entities', () => {
+test('lost targets leave a final destination and sea mines ignore non-naval entities', () => {
   const { engine, source, target } = arena('sub', 'ship')
   target.x = 19
   const p = launch(1, 0, source, target, 0, 0)

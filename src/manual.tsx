@@ -8,6 +8,7 @@ import './manual.css'
 import {
   buildingKinds,
   buildRules,
+  combatRules,
   commands,
   defFields,
   entityFields,
@@ -18,7 +19,7 @@ import {
   victoryRules,
 } from './ai/reference'
 import { mineExample, sample } from './ai/sample'
-import { defs, footprintLabel, production, type Kind } from './game/catalog'
+import { defs, footprintLabel, production, targetLabel, type Kind } from './game/catalog'
 import { HQ_PROTECTION_RADIUS } from './game/model'
 import { portrait } from './render/art'
 import { CopyButton } from './ui/CopyButton'
@@ -151,9 +152,10 @@ function Opening() {
       </figure>
       <CodeBlock name="入门示例" code={sample} />
       <p>
-        函数参数里的 <code>{'{ me, units, enemies, gold, time }'}</code> 是一种简写，直接取出了{' '}
+        函数参数里的 <code>{'{ units, enemies, gold, defs }'}</code> 是一种简写，直接取出了{' '}
         <code>state</code> 中的同名字段。脚本用 <code>filter</code> 筛出小坦克，用 <code>find</code>{' '}
-        依次寻找敌方大本营、工厂和剩余单位，再用 <code>orders.push(...)</code> 加入生产和推进指令。
+        依次寻找敌方大本营、工厂和小坦克能攻击的剩余单位，再用 <code>orders.push(...)</code>{' '}
+        加入生产和推进指令。
       </p>
       <p className="tip">
         <Lightbulb size={19} />
@@ -335,17 +337,17 @@ function Catalog() {
                 <th scope="row">
                   <Identity kind={kind} />
                 </th>
-                <td>{d.cost}</td>
+                <td>{d.cost || '—'}</td>
                 <td>{d.hp}</td>
                 <td>{footprintLabel(kind)}</td>
-                <td>{d.seconds ? d.seconds + ' 秒' : '—'}</td>
+                <td>{d.seconds ? d.seconds + ' 秒' : '不可建造'}</td>
                 <td>
                   {d.income > 0 && `每秒 +${d.income} 金币`}
                   {production[kind] && (d.income ? ' · ' : '') + '生产 ' + production[kind].join('、')}
                   {kind === 'hq' && ' · 自动狙击'}
                   {kind === 'repairTower' &&
                     `半径 ${d.range} 格 · 每秒维修 ${defs.repairTower.repairPerSecond} 生命或协助施工`}
-                  {d.damage > 0 && `${targets[d.target]} · 射程 ${d.range} 格`}
+                  {d.damage > 0 && `${targetLabel(kind)} · 射程 ${d.range} 格`}
                 </td>
               </tr>
             )
@@ -364,6 +366,7 @@ function Catalog() {
                 <th>金币</th>
                 <th>生命</th>
                 <th>耗时</th>
+                <th>射程</th>
                 <th>可攻击目标</th>
               </tr>
             </thead>
@@ -378,7 +381,8 @@ function Catalog() {
                     <td>{d.cost}</td>
                     <td>{d.hp}</td>
                     <td>{d.seconds} 秒</td>
-                    <td>{targets[d.target]}</td>
+                    <td>{d.range || '—'}</td>
+                    <td>{targetLabel(kind)}</td>
                   </tr>
                 )
               })}
@@ -386,12 +390,17 @@ function Catalog() {
           </table>
         </div>
       ))}
-      <p>非空中目标包括陆军、海军和建筑。歼击机只能对空，潜艇只能对海，二者都不能直接攻击大本营。</p>
+      <h3>兵种克制与选敌</h3>
+      <p>
+        下令前用 <code>state.defs[u.kind].targets.includes(enemy.kind)</code>{' '}
+        检查目标，不能只看兵种所属的陆、海、空分类。
+      </p>
+      {combatRules.map((rule) => (
+        <p key={rule}>{rule}</p>
+      ))}
     </section>
   )
 }
-
-const targets = { all: '全部目标', surface: '非空中目标', air: '空军', sea: '海军', none: '无' }
 
 function Identity({ kind }: { kind: Kind }) {
   return (
@@ -433,7 +442,7 @@ function Manual() {
               ))}
             </ul>
             <p>
-              脚本没有地形数组。选址可以从建造单位附近开始，每秒只检查少量候选格。陆军走平地和桥，海军走水域和桥下，空军能跨水域，所有部队都不能穿越高山。
+              脚本没有地形数组。选址可以从建造单位附近开始，每秒只检查少量候选格。陆军走平地和桥，海军走水域和桥下，空军能跨水域和岩浆，所有部队都不能穿越高山。岩浆上不能建造，岸边的焦土属于平地。
             </p>
             <h3>在建造单位附近找一处空地</h3>
             <p>

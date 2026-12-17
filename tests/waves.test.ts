@@ -56,3 +56,20 @@ test('panning away from water stops animation, including along the map edges', (
   view.pan(960, 0)
   assert.equal(waveStrength(view, map), 0)
 })
+
+test('lava moves at overview and close zoom independently of water and stops off screen', () => {
+  const map = terrain(Tile.Land)
+  map.tiles[idx(112, 84)] = Tile.Lava
+  const view = new Viewport()
+  view.resize(960, 540)
+  view.overview(true)
+  const overview = waveStrength(view, map, Tile.Lava)
+  assert.ok(overview > 0 && overview < 1)
+  view.focus(view.center, 2, true)
+  assert.equal(waveStrength(view, map, Tile.Lava), 1)
+  assert.equal(waveStrength(view, map), 0)
+  map.tiles[idx(10, 10)] = Tile.Water
+  view.focus({ x: 10, y: 10 }, 2, true)
+  assert.equal(waveStrength(view, map, Tile.Lava), 0)
+  assert.equal(waveStrength(view, map), 1)
+})

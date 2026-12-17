@@ -1,4 +1,4 @@
-import { building, isTower, type Kind } from '../game/catalog'
+import { building, isTower, trackedVehicle, type Kind } from '../game/catalog'
 import { colors } from '../game/model'
 import { canvas, rect, poly } from './ground'
 import { mineOverlay, paintMine } from './mine'
@@ -13,6 +13,8 @@ export function chassisHalfSize(kind: Kind) {
 export function spriteScale(kind: Kind) {
   if (isTower(kind) || kind === 'mine') return 1
   if (kind === 'builder') return 0.55
+  if (kind === 'jet') return 0.72
+  if (kind === 'destroyer') return 0.9
   return kind === 'hq' ? 1.23 : building(kind) ? 1.02 : kind === 'tank' ? 0.95 : 1.03
 }
 
@@ -387,6 +389,26 @@ function unitArt(kind: Kind, pen: ReturnType<typeof sprite>, leftTrack: number, 
       deck(-3, 6, 3, steel)
       b(-1, -1, 2, 2, light)
     }
+  } else if (kind === 'bombPlane') {
+    for (let row = 0; row <= 16; row++) {
+      const nose = 15 - Math.floor(row * 1.24)
+      const tail = -5 - Math.floor(row * 0.55) + (row % 7 < 3 ? 0 : 2)
+      pair(tail, row, nose - tail, 1)
+      if (row < 16) {
+        pair(tail + 1, row, nose - tail - 3, 1, dark)
+        pair(nose - 4, row, 3, 1, paint)
+      }
+    }
+    pair(-12, 14, 4, 1, yellow)
+    pair(-10, 5, 11, 4)
+    pair(-9, 6, 9, 2, steel)
+    pair(-9, 6, 2, 2, yellow)
+    deck(-9, 21, 5, mid)
+    pair(-8, 2, 11, 1, paint)
+    deck(4, 8, 3, dark)
+    pair(8, 0, 2, 2, glass)
+    pair(-6, 0, 8, 2, dark)
+    pair(-5, 1, 5, 1, yellow)
   } else if (kind === 'bomber' || kind === 'jet') {
     const bomber = kind === 'bomber'
     if (body) {
@@ -436,20 +458,40 @@ function unitArt(kind: Kind, pen: ReturnType<typeof sprite>, leftTrack: number, 
       if (top) rail(5)
     }
   } else if (kind === 'sub') {
-    pair(-15, 0, 3, 6)
-    pair(-14, 1, 1, 4, steel)
-    pair(-14, 0, 31, 2)
-    pair(-12, 2, 28, 2)
-    pair(-8, 4, 21, 1)
-    pair(-12, 0, 27, 2, dark)
-    pair(-9, 2, 22, 1, dark)
-    pair(-7, 3, 19, 1, mid)
-    pair(12, 1, 3, 1, paint)
-    deck(-3, 9, 3, paint)
-    b(0, -1, 3, 2, light)
+    const deep = '#062638'
+    pair(-16, 0, 4, 6, deep)
+    pair(-14, 0, 31, 2, deep)
+    pair(-11, 2, 27, 2, deep)
+    pair(-7, 4, 20, 1, deep)
+    pair(3, 4, 3, 3, deep)
+    pair(-8, 0, 21, 2, '#10384a')
+    pair(-3, 0, 8, 3, deep)
+    pair(-1, 0, 3, 2, mid)
+    b(-10, -3, 8, 1, '#85cdd735')
+    b(6, 2, 6, 1, '#85cdd730')
+  } else if (kind === 'destroyer') {
+    if (body) {
+      for (let row = 0; row < 6; row++) {
+        const length = 34 - row * 3
+        pair(-16, row, length, 1)
+        if (row < 5) pair(-15, row, length - 4, 1, row === 4 ? paint : steel)
+      }
+      deck(-14, 10, 4, dark)
+      pair(-12, 1, 5, 1, yellow)
+      pair(5, 2, 4, 1, light)
+    }
+    if (barrel) {
+      b(1, -2, 15, 4)
+      b(2, -1, 13, 2, light)
+      b(11, -1, 2, 2, dark)
+    }
+    if (top) {
+      deck(-5, 11, 5, paint)
+      pair(-3, 0, 4, 2, dk)
+      b(2, -2, 2, 4, glass)
+    }
   } else {
-    const tank = kind === 'tank' || kind === 'heavy'
-    if (body && tank) {
+    if (body && trackedVehicle(kind)) {
       const s = chassisHalfSize(kind)
       for (const [y, offset] of [
         [-s, leftTrack],
@@ -480,7 +522,18 @@ function unitArt(kind: Kind, pen: ReturnType<typeof sprite>, leftTrack: number, 
       pair(5, 2, 4, 1, light)
     }
     if (barrel) {
-      if (kind === 'cruiser') {
+      if (kind === 'aaTank') {
+        pair(-6, 2, 16, 6)
+        pair(-5, 3, 14, 4, steel)
+        pair(-3, 4, 14, 2, white)
+        pair(9, 4, 3, 2, '#f06645')
+      } else if (kind === 'artillery') {
+        b(-3, -2, 21, 4)
+        b(-2, -1, 19, 2, light)
+        b(13, -3, 5, 6)
+        b(14, -2, 3, 4, steel)
+        b(5, -2, 3, 4, yellow)
+      } else if (kind === 'cruiser') {
         pair(1, 1, 13, 5)
         pair(2, 2, 11, 3, white)
         pair(10, 2, 3, 3, '#d56851')
@@ -502,7 +555,15 @@ function unitArt(kind: Kind, pen: ReturnType<typeof sprite>, leftTrack: number, 
         }
       }
     }
-    if (top) {
+    if (top && kind === 'aaTank') {
+      deck(-8, 14, 4, paint)
+      b(-5, -2, 4, 4, dark)
+      b(-4, -1, 2, 2, glass)
+    } else if (top && kind === 'artillery') {
+      deck(-9, 13, 6, paint)
+      pair(-7, 2, 9, 2, dk)
+      b(-6, -1, 5, 2, steel)
+    } else if (top) {
       const r = kind === 'tank' ? 5 : 6
       pair(-r, 0, 2 * r, r - 2)
       pair(1 - r, r - 2, 2 * r - 2, 1)
@@ -579,8 +640,19 @@ export function strategicIcon(k: Kind, p: number) {
     case 'bomber':
       shape([0, -13, 13, 10, 0, 5, -13, 10])
       break
-    case 'ship':
+    case 'bombPlane':
+      shape([0, -12, 13, 5, 13, 11, 0, 6, -13, 11, -13, 5])
+      rect(c, ink, -2, -3, 4, 7)
+      break
     case 'sub':
+      shape([-13, 0, -7, -6, 8, -6, 13, 0, 8, 6, -7, 6], '#143848')
+      rect(c, team, -6, -2, 12, 4)
+      break
+    case 'destroyer':
+      shape([-13, -5, 13, -5, 7, 7, -7, 7])
+      rect(c, ink, -2, -12, 4, 13)
+      break
+    case 'ship':
     case 'cruiser':
       shape([-13, -3, -5, -3, -5, -10, 5, -10, 5, -3, 13, -3, 7, 8, -7, 8])
       break
@@ -594,6 +666,14 @@ export function strategicIcon(k: Kind, p: number) {
       rect(c, ink, -4, -3, 8, 12)
       rect(c, '#e8bf62', -6, -7, 12, 4)
       rect(c, '#e8bf62', -2, -3, 4, 10)
+      break
+    case 'aaTank':
+      shape([-12, -8, 12, -8, 12, 9, -12, 9])
+      for (const offset of [-7, 3]) rect(c, ink, offset, -12, 4, 16)
+      break
+    case 'artillery':
+      shape([-12, -4, 12, -4, 12, 11, -12, 11])
+      rect(c, ink, -3, -14, 6, 18)
       break
     case 'tank':
     case 'heavy':

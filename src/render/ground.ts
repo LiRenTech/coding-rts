@@ -2,6 +2,7 @@ import { noise, rng, stream } from '../game/random'
 import { climate, soil, terrainColor, treeSpecies, type Species } from './biomes'
 import { paintBridges } from './bridges'
 import { SHADOW } from './lighting'
+import { lavaField } from './lava'
 import { mountainRelief, Surface, tintMountain } from './mountains'
 import { paintTree, type Tree } from './trees'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
@@ -139,7 +140,6 @@ export function paintGround(
     dist = new Uint16Array(w * h).fill(1000)
   const pixels = c.createImageData(w, h),
     data = new Uint32Array(pixels.data.buffer)
-  const { moisture, heat } = climate(map.seed)
   const beach = ['c7b485', 'e0cda3', 'b28f66', '87684f', '604f40', 'bdded7'].map(terrainColor)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -180,7 +180,9 @@ export function paintGround(
         )
     }
   }
-  mountainRelief(map, pitch, mask)
+  const falls = mountainRelief(map, pitch, mask)
+  const lava = lavaField(tiles, falls, map.seed)
+  const { moisture, heat } = climate(map.seed, lava?.drought)
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const i = y * w + x,
@@ -194,7 +196,7 @@ export function paintGround(
         const u = x / pitch,
           v = y / pitch
         const wet = moisture(u, v, d) + 0.075 * a + 0.035 * b + 0.02 * fine
-        const base =
+        let base =
           bank < 0.8
             ? beach[2]
             : bank < 3.1
@@ -202,6 +204,7 @@ export function paintGround(
               : bank < 4.4
                 ? beach[0]
                 : soil(wet, heat(u, v), g)
+        if (lava && lava.shore[idx(u, v)] < 25) base = lava.color(u, v, base, a, b, fine)
         data[i] = mask[i] === Surface.Land ? base : tintMountain(base, mask[i])
       } else {
         // Break up parallel depth contours. Broad shoals and darker channels
@@ -250,6 +253,14 @@ export function paintGround(
       const light = r() < 0.43
       const u = x / pitch,
         v = y / pitch
+      if (lava && lava.drought(u, v) > 0.72) {
+        if (lava.shore[idx(u, v)] > 0.4 && r() < 0.27 + 0.4 * n(u / 4, v / 4)) {
+          const size = 1 + Math.floor(r() * 4 * scale)
+          rect(c, '#251e2a50', x, y, size + 1, compact ? 1 : 2)
+          rect(c, '#e3b49064', x, y - 1, size, 1)
+        }
+        continue
+      }
       // Dither the texture mix as well as the base colour across climate boundaries.
       if (moisture(u, v, dist[i] / (3 * scale)) < 0.29 + r() * 0.2) {
         if (r() > 0.48) continue
@@ -291,9 +302,16 @@ export function paintGround(
         x = pos.x * S,
         y = pos.y * S
       if (tiles[i] !== Tile.Land && tiles[i] !== Tile.Rock) continue
+      if (lava && lava.drought(pos.x, pos.y) > 0.6) continue
       const bank = dist[Math.floor(pos.y * pitch) * w + Math.floor(pos.x * pitch)] / (3 * scale)
       if (tiles[i] === Tile.Rock) {
         if (forest === 'skip') continue
+        if (
+          falls.some(
+            (fall) => Math.abs(pos.x - fall.x) < 1.6 && pos.y >= fall.summit - 1 && pos.y <= fall.y + 1,
+          )
+        )
+          continue
         const wet = moisture(pos.x, pos.y, bank)
         const grove = n(col / 4 + 61, row / 4) + 0.43 * n(col / 1.8, row / 1.8 + 17)
         if (wet < 0.2 || alpine() > wet + 0.42 * grove - 0.5) continue
@@ -352,5 +370,5 @@ export function paintGround(
   c.restore()
   // Paint above the shoreline and any overhanging mountain relief.
   paintBridges(c, map, pitch)
-  return trees
+  return { trees, falls }
 }

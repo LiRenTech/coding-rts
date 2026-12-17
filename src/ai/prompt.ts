@@ -5,6 +5,7 @@ import {
   entityFields,
   defFields,
   commands,
+  combatRules,
   buildRules,
   victoryRules,
   productionRules,
@@ -12,7 +13,7 @@ import {
 } from './reference'
 
 export const defaultStrategy =
-  '用建造者在安全位置建金矿，保护工地，及时补充建造单位。优先派空闲建造单位续建或协作，避免打断现有施工。工厂持续生产战斗单位，基地遇袭时回防，兼顾防空。集结后进攻，摧毁敌方大本营后继续清理工厂和剩余单位。'
+  '用建造者在安全位置建金矿，保护工地，及时补充建造单位。优先派空闲建造单位续建或协作，避免打断现有施工。用坦克掩护后排火炮。发现敌机时优先留钱生产拦截机，派它们主动截击，按敌机数量和在产数量适量补充，别耗尽进攻预算。基地遇袭时回防。摧毁敌方大本营后继续清理工厂和剩余单位。'
 
 export function promptFor(strategy: string) {
   const fields = (rows: typeof stateFields) =>
@@ -57,7 +58,11 @@ ${commands.map((c) => c.examples.map((e) => JSON.stringify(e)).join(' 或 ') + '
 ${buildRules.join('\n')}
 ${productionRules}
 ${factories.map((k) => `${k} 只能生产 ${production[k]!.join('、')}`).join('。')}
-陆军走平地和桥，海军走水域和桥下，空军可越过水域。高山不可通行。地图可能没有水域。没有地形数组或寻路 API，请限制每轮选址尝试次数。
+陆军走平地和桥，海军走水域和桥下，空军可越过水域和岩浆。岩浆不是水域，不能建造。高山不可通行。地图可能没有水域。没有地形数组或寻路 API，请限制每轮选址尝试次数。
+
+兵种克制与选敌
+${combatRules.join('\n')}
+先用 state.defs[u.kind].targets.includes(enemy.kind) 检查能否攻击，不要只看 target 或 layer。对空、反潜和对舰单位应独立索敌，不要把不能攻击建筑的单位计入攻城编队。
 
 类型表（每列依次为 kind name layer cost hp seconds income speed range damage cooldown target）
 ${catalog.join('\n')}

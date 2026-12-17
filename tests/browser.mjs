@@ -385,7 +385,8 @@ try {
   await page.mouse.click(...coords(0, -4))
   assert.match(await page.locator('.detail h3').innerText(), /建造者/)
   assert.match(await page.locator('.items h3').innerText(), /半径 6 格/)
-  assert.equal(await page.locator('.items button').count(), 9)
+  assert.equal(await page.locator('.items button').count(), 8)
+  assert.equal(await page.locator('.items button').filter({ hasText: '大本营' }).count(), 0)
   await page.locator('.items').getByText('机枪炮塔').click()
   await checkGrid(true)
   await page.mouse.move(...coords(-5, -5))
@@ -657,7 +658,10 @@ try {
   const mineCode = await manual.locator('#map .snippet code').textContent()
   await manual.setViewportSize({ width: 360, height: 740 })
   await manual.getByLabel('跳转到章节').selectOption('catalog')
-  assert.equal(await manual.locator('#catalog tbody tr').count(), 20)
+  assert.equal(await manual.locator('#catalog tbody tr').count(), 24)
+  for (const name of ['防空坦克', '远程火炮', '轰炸机', '拦截机', '驱逐舰']) {
+    assert.equal(await manual.locator('#catalog tbody th').filter({ hasText: name }).count(), 1)
+  }
   assert.match(
     await manual.locator('#catalog tr').filter({ hasText: '维修塔楼' }).innerText(),
     /repairTower.*3×3.*半径 9 格/s,
@@ -665,7 +669,7 @@ try {
   assert.match(await manual.locator('#catalog tbody tr').nth(1).innerText(), /12 秒.*每秒 \+6 金币/)
   assert.match(
     await manual.locator('#catalog tbody tr').first().innerText(),
-    /金币.*自动狙击.*射程 16 格/,
+    /不可建造.*金币.*自动狙击.*射程 16 格/,
   )
   assert.ok(await manual.evaluate(() => document.body.scrollWidth <= innerWidth))
   await manual.close()

@@ -5,7 +5,7 @@ import { planBuild, planRow } from './construction'
 import { autoRepairTarget, repairError } from './repair'
 import { advance, armed, launch, profiles, validTarget } from './projectiles'
 import { createEntity, createScenario } from './scenario'
-import { defs, building, buildingHalfSize, production, type Kind } from './catalog'
+import { BOMB_SEARCH_RANGE, defs, building, buildingHalfSize, production, type Kind } from './catalog'
 import {
   H,
   W,
@@ -368,7 +368,8 @@ export class Engine {
           reload: task.reload,
           sequence: task.sequence,
         })
-        if (enemy && building(enemy.kind) && defs[e.kind].layer === 'air') flight.push(e)
+        if (enemy && building(enemy.kind) && defs[e.kind].layer === 'air' && e.kind !== 'bombPlane')
+          flight.push(e)
       } else task.squad = squad
     })
     if (manual) this.prunePlans()
@@ -468,17 +469,39 @@ export class Engine {
     e.y = step.y
     task.next = undefined
   }
+  private nextBombTarget(plane: Entity) {
+    let closest: Entity | undefined
+    let range = BOMB_SEARCH_RANGE
+    for (const enemy of this.state.entities) {
+      if (enemy.hp <= 0 || !this.isEnemy(plane.p, enemy.p) || !validTarget(plane.kind, enemy)) continue
+      const separation = distance(plane, enemy)
+      if (separation <= range) {
+        closest = enemy
+        range = separation
+      }
+    }
+    return closest
+  }
   private act(e: Entity) {
     const st = this.state,
       t = this.tasks.get(e.id)!,
       s = defs[e.kind]
     if (t.reload > 0) t.reload--
     const manual = !this.config.watch && e.p === 0
-    const explicit = t.target ? st.entities.find((u) => u.id === t.target && u.hp > 0) : undefined
+    const bombing = e.kind === 'bombPlane'
+    let explicit = t.target ? st.entities.find((u) => u.id === t.target && u.hp > 0) : undefined
     if (t.target && !explicit) {
       t.target = undefined
       t.station = t.next = undefined
-      if (manual) t.dest = undefined
+      if (manual || bombing) t.dest = t.squad?.routes.get(e.id)?.dest
+      if (manual && bombing) {
+        explicit = this.nextBombTarget(e)
+        if (explicit) {
+          t.target = explicit.id
+          t.dest = this.paths.destination('air', e, explicit)
+          t.via = undefined
+        }
+      }
     }
     if (explicit && !building(explicit.kind) && st.tick % 6 === 0) {
       const dest = this.paths.destination(s.layer, e, explicit)
@@ -490,10 +513,10 @@ export class Engine {
       return
     }
     const inRange = (u: Entity) =>
-      distance(e, u) <= s.range + (e.kind === 'hq' ? 0 : building(u.kind) ? 1.25 : 0.15)
+      distance(e, u) <= s.range + (e.kind === 'hq' || bombing ? 0 : building(u.kind) ? 1.25 : 0.15)
     let target = explicit && inRange(explicit) ? explicit : undefined
     // A manual attack should pursue the clicked target even when another enemy is closer.
-    if (!target && !(manual && explicit)) {
+    if (!target && !((manual || bombing) && explicit)) {
       let score = Infinity
       for (const u of st.entities) {
         if (
@@ -512,7 +535,7 @@ export class Engine {
         }
       }
     }
-    if (s.layer === 'air' && t.dest !== undefined)
+    if (!bombing && s.layer === 'air' && t.dest !== undefined)
       this.positionAircraft(e, t, explicit ?? target, target)
     if (!target) {
       t.focus = undefined
@@ -521,11 +544,27 @@ export class Engine {
     }
     t.focus = target.id
     const bearing = Math.atan2(target.y - e.y, target.x - e.x)
-    e.aim = turn(e.aim, bearing, rotatingTop(e.kind) ? 0.52 : 0.43)
-    if (!rotatingTop(e.kind)) e.angle = e.aim
-    if (Math.abs(angularDelta(e.aim, bearing)) > 0.12 || !armed(e.kind)) return
+    if (bombing) {
+      if (this.paths.clear('air', e, target)) {
+        const step = stepToward(e, target, distance(e, target), s.speed / TICKS_PER_SECOND)
+        e.x = step.x
+        e.y = step.y
+        t.next = undefined
+      }
+    } else {
+      e.aim = turn(e.aim, bearing, rotatingTop(e.kind) ? 0.52 : 0.43)
+      if (!rotatingTop(e.kind)) e.angle = e.aim
+      if (Math.abs(angularDelta(e.aim, bearing)) > 0.12) return
+    }
+    if (!armed(e.kind)) return
     const round = t.reload ? s.cooldown - t.reload : 0
     if (round >= (profiles[e.kind].burst ?? 1)) return
+    if (manual && bombing && !explicit) {
+      if (t.dest === undefined) t.squad = undefined
+      t.target = target.id
+      t.dest = this.paths.destination('air', e, target)
+      t.via = undefined
+    }
     if (!t.reload) t.reload = s.cooldown
     const sequence = t.sequence ?? 0
     t.sequence = sequence + 1

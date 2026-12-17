@@ -110,6 +110,60 @@ for (const type of ['attack', 'advance'] as const)
     }
   })
 
+test('bomb planes hover through multiple drops, then only manual planes seek the next nearby target', () => {
+  for (const watch of [false, true]) {
+    const {
+      game,
+      units: [plane],
+      ids,
+      target,
+    } = squad('bombPlane', 1)
+    game.config.watch = watch
+    Object.assign(target, { x: plane.x + 8, y: plane.y, hp: 2 * defs.bombPlane.damage })
+    const sub = createEntity(13, 1, 'sub', { x: target.x + 7, y: target.y })
+    const ship = createEntity(12, 1, 'builderShip', { x: target.x + 4, y: target.y })
+    const far = createEntity(11, 1, 'mine', { x: sub.x + 12, y: target.y })
+    game.state.entities.push(sub, ship, far)
+    game.order(0, { type: 'attack', ids, target: target.id })
+    for (let tick = 0; tick < 35; tick++) game.step()
+    assert.equal(target.hp, defs.bombPlane.damage)
+    assert.ok(distance(plane, target) < 0.01)
+    for (let tick = 0; tick < 12; tick++) game.step()
+    assert.ok(target.hp <= 0)
+    if (!watch) assert.deepEqual(game.snapshot().goals[plane.id], { type: 'attack', target: sub.id })
+    for (let tick = 0; tick < 75; tick++) game.step()
+    assert.equal(sub.hp <= 0, !watch)
+    assert.equal(ship.hp, defs.builderShip.hp)
+    assert.equal(far.hp, defs.mine.hp)
+    assert.ok(distance(plane, watch ? target : sub) < 0.01)
+  }
+})
+
+test('manual bombers resume an advance after a bombing run unless redirected', () => {
+  for (const redirect of [false, true]) {
+    const {
+      game,
+      units: [plane],
+      ids,
+      target,
+    } = squad('bombPlane', 1)
+    Object.assign(target, { x: plane.x + 5, y: plane.y, hp: 1 })
+    const nearby = createEntity(12, 1, 'mine', { x: target.x, y: target.y + 6 })
+    nearby.hp = 1
+    game.state.entities.push(nearby)
+    const goal = { x: plane.x + 24, y: plane.y }
+    const retreat = { x: plane.x - 8, y: plane.y }
+    game.order(0, { type: 'advance', ids, ...goal })
+    for (let tick = 0; tick < 24; tick++) game.step()
+    assert.ok(target.hp <= 0)
+    assert.deepEqual(game.snapshot().goals[plane.id], { type: 'attack', target: nearby.id })
+    if (redirect) game.order(0, { type: 'move', ids, ...retreat })
+    for (let tick = 0; tick < 125; tick++) game.step()
+    assert.equal(nearby.hp > 0, redirect)
+    assert.ok(distance(plane, redirect ? retreat : goal) < 0.5)
+  }
+})
+
 test('a move order keeps aircraft in lateral order and ignores buildings on the way', () => {
   const { game, units, ids, target } = squad('bomber', 6)
   units.forEach((u, i) => {

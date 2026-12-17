@@ -44,19 +44,19 @@ for (let wet = 0; wet < 64; wet++) {
 
 // Sample in world coordinates at both zoom levels. Groves use the same
 // moisture field as the soil, including the damp strip alongside water.
-export function climate(seed: number) {
+export function climate(seed: number, drought?: (col: number, row: number) => number) {
   const r = stream(seed, 5),
     n = noise(seed + 583)
-  const rainfall = 0.5 + (r() - 0.5) * 0.52,
+  const rainfall = 0.44 + (r() - 0.5) * 0.52,
     temperature = 0.5 + (r() - 0.5) * 0.9
   const size = 34 + r() * 46
   function moisture(x: number, y: number, bank: number) {
-    return (
+    const wet =
       rainfall +
       0.55 * n(x / size, y / size) +
       0.22 * n(x / 19 + 50, y / 19) +
       0.16 * Math.max(0, 1 - bank / 75)
-    )
+    return drought ? wet * (1 - drought(x, y)) : wet
   }
   function heat(x: number, y: number) {
     return temperature + 0.75 * n(x / 57 + 92, y / 49)

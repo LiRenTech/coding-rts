@@ -22,7 +22,7 @@ import { gameAudio } from '../audio'
 import { MAX_ZOOM, PAN_KEYS } from '../render/camera'
 import { World, type Frame } from '../render/world'
 import { SelectionDrag, type SelectionRules } from '../render/selection'
-import { building, buildingHalfSize, defs, footprintLabel, isFactory } from '../game/catalog'
+import { building, buildingHalfSize, canAttack, defs, footprintLabel, isFactory } from '../game/catalog'
 import {
   areEnemies,
   buildingCenter,
@@ -222,7 +222,7 @@ export function Battlefield(props: Props) {
       view.current.refresh()
     }
   }
-  function pick(pos: Point) {
+  function pick(pos: Point, attackers?: Entity[]) {
     if (!inside(pos.x, pos.y)) return
     let best = Infinity,
       hit: Entity | undefined
@@ -230,8 +230,12 @@ export function Battlefield(props: Props) {
       const half = buildingHalfSize(u.kind)
       const delta = half ? Math.max(Math.abs(pos.x - u.x), Math.abs(pos.y - u.y)) : distance(pos, u)
       const d = delta / Math.max(half || 1.05, 5 / (view.current?.view.size ?? 16))
-      if (d < 1 && d < best) {
-        best = d
+      if (d >= 1) continue
+      const attackable =
+        attackers && areEnemies(config, 0, u.p) && attackers.some((unit) => canAttack(unit.kind, u.kind))
+      const score = d - (attackable ? 2 : 0) - (u.kind === 'bombPlane' && d < 0.8 ? 1 : 0)
+      if (score < best) {
+        best = score
         hit = u
       }
     }
@@ -239,16 +243,15 @@ export function Battlefield(props: Props) {
   }
   function command(pos: Point, advance: boolean) {
     if (!manual || !inside(pos.x, pos.y) || !selected.length) return
-    const hit = pick(pos)
     if (repairTower) {
-      send({ type: 'repair', id: repairTower.id, target: hit?.id ?? null })
+      send({ type: 'repair', id: repairTower.id, target: pick(pos)?.id ?? null })
       return
     }
     const selection = new Set(selected)
-    const ids = state.entities
-      .filter((u) => u.p === 0 && !building(u.kind) && selection.has(u.id))
-      .map((u) => u.id)
-    if (!ids.length) return
+    const units = state.entities.filter((u) => u.p === 0 && !building(u.kind) && selection.has(u.id))
+    if (!units.length) return
+    const ids = units.map((u) => u.id)
+    const hit = pick(pos, units)
     const v = view.current!
     const attack = hit && areEnemies(config, 0, hit.p)
     if (attack) send({ type: 'attack', ids, target: hit.id })

@@ -44,7 +44,18 @@ test('dragging uses full footprints in gesture order, including reverse and diag
     { x: 8, y: 20 },
     { x: 6, y: 21 },
   ])
-  assert.deepEqual(buildingRow({ ...drag, kind: 'hq', end: { x: 16, y: 18 } }), [{ x: 12.5, y: 18.5 }])
+  assert.deepEqual(buildingRow({ ...drag, end: { x: 14, y: 18 } }), [{ x: 12.5, y: 18.5 }])
+})
+
+test('dragging HQs cannot create sites or reserve space in the manual queue', () => {
+  const { game, player, row, queue } = setup()
+  const order = { ...row, kind: 'hq' } as const
+  assert.deepEqual(buildingRow(order), [])
+  game.order(0, order)
+  assert.deepEqual(queue(), [])
+  assert.deepEqual(game.snapshot().plans, [])
+  assert.deepEqual(game.state.clearedSites, [])
+  assert.equal(player.gold, 3000)
 })
 
 test('FGH precedes ABCDE as a group and restores A without resetting progress or paying twice', () => {

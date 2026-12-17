@@ -51,6 +51,71 @@ test('strong AI responds to enemy aircraft while ignoring nearby allies', async 
   }
 })
 
+test('every preset budgets for an interceptor and scrambles it without waiting for a wave', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const game = duel(level, 'medium')
+    const { entities, players } = game.state
+    const field = entities[1]
+    field.kind = 'airfield'
+    const enemy = entities.find((unit) => unit.p === 1 && unit.kind === 'tank')!
+    enemy.kind = 'bombPlane'
+    const step = await loadBots(t, game)
+    players[0].gold = defs.jet.cost - 1
+    step(0)
+    assert.equal(players[0].gold, defs.jet.cost - 1, level)
+    players[0].gold++
+    step(0)
+    assert.deepEqual(field.queue, ['jet'], level)
+    assert.equal(players[0].gold, 0)
+    for (let tick = 0; tick < 6 * TICKS_PER_SECOND; tick++) game.step()
+    const jet = game.state.entities.find((unit) => unit.kind === 'jet')!
+    step(0)
+    assert.deepEqual(game.snapshot().goals[jet.id], { type: 'attack', target: enemy.id }, level)
+  }
+})
+
+test('airfields count queued interceptors, reserve a bomber for submarines and dispatch it independently', async (t) => {
+  const game = duel('strong', 'medium')
+  const { entities, players } = game.state
+  const [field, second] = [entities[1], entities[3]]
+  field.kind = second.kind = 'airfield'
+  field.queue = ['heli', 'jet']
+  const [air, sub] = entities.filter((unit) => unit.p === 1 && unit.kind === 'tank')
+  air.kind = 'jet'
+  sub.kind = 'sub'
+  players[0].gold = defs.bombPlane.cost
+  const step = await loadBots(t, game)
+  step(0)
+  assert.deepEqual(second.queue, ['bombPlane'])
+  for (let tick = 0; tick < defs.bombPlane.seconds * TICKS_PER_SECOND; tick++) game.step()
+  const plane = game.state.entities.find((unit) => unit.kind === 'bombPlane')!
+  step(0)
+  assert.deepEqual(game.snapshot().goals[plane.id], { type: 'attack', target: sub.id })
+})
+
+test('a destroyer engages surface ships instead of being sent after a nearer submarine', async (t) => {
+  const game = duel('medium', 'strong')
+  const { entities } = game.state
+  const port = entities[1]
+  port.kind = 'port'
+  const [sub, ship] = entities.filter((unit) => unit.p === 1 && unit.kind === 'tank')
+  sub.kind = 'sub'
+  ship.kind = 'ship'
+  const friendlySub = entities[3]
+  friendlySub.kind = 'sub'
+  game.map.tiles.fill(Tile.Water)
+  game.state.players[0].gold = 1500
+  const step = await loadBots(t, game)
+  step(0)
+  assert.deepEqual(port.queue, ['destroyer'])
+  const destroyer = entities[4]
+  destroyer.kind = 'destroyer'
+  sub.x = destroyer.x + 3
+  sub.y = destroyer.y
+  step(0)
+  assert.deepEqual(game.snapshot().goals[destroyer.id], { type: 'attack', target: ship.id })
+})
+
 test('presets hold small reinforcements until the lead group reaches HQ range', async (t) => {
   for (const level of ['easy', 'medium', 'strong'] as const) {
     const engine = duel(level, 'medium')
@@ -152,6 +217,47 @@ test('scripts cannot bypass builder ownership, type or reachability by submittin
   bot.step(engine, 0)
   assert.equal(engine.state.players[0].gold, 480)
   assert.deepEqual(engine.state.clearedSites, [])
+})
+
+test('scripts cannot rebuild a destroyed HQ even on its original site with ample gold', async (t) => {
+  const engine = duel('custom', 'medium')
+  const { state } = engine
+  const base = state.entities.find((unit) => unit.p === 0 && unit.kind === 'hq')!
+  base.hp = 0
+  engine.step()
+  state.players[0].gold = 2000
+  const bot = await sandbox(`function onTick({units, canBuild}) {
+    const {id} = units.find(unit => unit.kind === 'builder')
+    const x = ${base.x}, y = ${base.y}
+    if (!canBuild(id, 'mine', x, y) || canBuild(id, 'hq', x, y)) throw Error('invalid HQ rule')
+    return [{type: 'build', id, kind: 'hq', x, y}]
+  }`)
+  t.after(() => bot.close())
+  bot.step(engine, 0)
+  assert.equal(
+    state.entities.some((unit) => unit.p === 0 && unit.kind === 'hq'),
+    false,
+  )
+  assert.equal(state.players[0].gold, 2000)
+  assert.deepEqual(state.clearedSites, [])
+})
+
+test('presets restore income with a mine after losing both HQ and mine', async (t) => {
+  for (const level of ['easy', 'medium', 'strong'] as const) {
+    const engine = duel(level, 'medium')
+    const { state } = engine
+    state.entities = state.entities.filter(
+      (unit) => unit.p !== 0 || (unit.kind !== 'hq' && unit.kind !== 'mine'),
+    )
+    state.players[0].gold = 2000
+    const step = await loadBots(t, engine)
+    step(0)
+    assert.deepEqual(
+      state.clearedSites.map((site) => site.kind),
+      ['mine'],
+      level,
+    )
+  }
 })
 
 test('presets replace lost builders and fight on after both HQs fall', async (t) => {

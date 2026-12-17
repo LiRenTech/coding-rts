@@ -51,6 +51,7 @@ export enum Tile {
   Water,
   Rock,
   Bridge,
+  Lava,
 }
 export type Terrain = {
   tiles: Uint8Array

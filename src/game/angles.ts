@@ -1,11 +1,11 @@
-import { isTower, type Kind } from './catalog'
+import { isTower, trackedVehicle, type Kind } from './catalog'
 import { clamp } from './model'
 
 export const rotatingTop = (kind: Kind) =>
   kind === 'hq' ||
-  kind === 'tank' ||
-  kind === 'heavy' ||
+  trackedVehicle(kind) ||
   kind === 'ship' ||
+  kind === 'destroyer' ||
   kind === 'cruiser' ||
   isTower(kind)
 export const angularDelta = (from: number, to: number) =>

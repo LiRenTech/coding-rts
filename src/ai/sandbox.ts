@@ -5,11 +5,19 @@ import {
   type QuickJSHandle,
 } from 'quickjs-emscripten-core'
 import RELEASE_SYNC from '@jitl/quickjs-wasmfile-release-sync'
-import { building, defs, type Kind } from '../game/catalog'
+import { building, canAttack, defs, type Kind } from '../game/catalog'
 import { W, H, BUILD_RANGE, HQ_PROTECTION_RADIUS, TICKS_PER_SECOND, type Order } from '../game/model'
 import { planBuild } from '../game/construction'
 import type { Engine } from '../game/engine'
 import { scriptLimits } from './limits'
+
+const kinds = Object.keys(defs) as Kind[]
+const scriptDefs = Object.fromEntries(
+  kinds.map((kind) => [
+    kind,
+    { ...defs[kind], targets: kinds.filter((other) => canAttack(kind, other)) },
+  ]),
+)
 
 export async function sandbox(source: string, wasmLocation?: string) {
   const mod = await newQuickJSWASMModule(
@@ -101,7 +109,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
         time: tick / TICKS_PER_SECOND,
         me,
         gold: players[me].gold,
-        defs,
+        defs: scriptDefs,
         units: entities
           .filter((u) => u.p === me)
           .map((u) => {

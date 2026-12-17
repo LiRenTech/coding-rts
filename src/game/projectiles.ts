@@ -1,4 +1,4 @@
-import { building, defs, isTower, type Kind } from './catalog'
+import { building, canAttack, defs, isTower, type Kind } from './catalog'
 import {
   areEnemies,
   distance,
@@ -13,13 +13,15 @@ import {
 } from './model'
 
 type Profile = {
-  style: 'tracer' | 'shell' | 'arc' | 'rocket' | 'torpedo'
+  style: 'tracer' | 'shell' | 'arc' | 'rocket' | 'seaMine' | 'bomb'
   speed: number // cells per game second
   splash: number
   muzzle: number // distance from sprite pivot in cells
   ports?: number[] // lateral offsets, in firing order
   burst?: number
 }
+
+export const BOMB_FALL_TICKS = 3
 
 export const profiles: Record<Attacker, Profile> = {
   hq: { style: 'tracer', speed: 160, splash: 0, muzzle: 2.38 },
@@ -42,20 +44,22 @@ export const profiles: Record<Attacker, Profile> = {
   },
   tank: { style: 'shell', speed: 17, splash: 0, muzzle: 1 },
   heavy: { style: 'shell', speed: 15, splash: 1.35, muzzle: 1.1 },
+  aaTank: { style: 'rocket', speed: 17, splash: 2.1, muzzle: 0.75, ports: [-0.32, 0.32] },
+  artillery: { style: 'arc', speed: 17, splash: 2.65, muzzle: 1.1 },
   heli: { style: 'tracer', speed: 24, splash: 0, muzzle: 0.96 },
   bomber: { style: 'rocket', speed: 14, splash: 1.9, muzzle: 0.4, ports: [-0.48, 0.48] },
-  jet: { style: 'rocket', speed: 21, splash: 0, muzzle: 0.93 },
+  bombPlane: { style: 'bomb', speed: 0, splash: 2.25, muzzle: 0 },
+  jet: { style: 'rocket', speed: 24, splash: 0, muzzle: 0.7 },
   ship: { style: 'shell', speed: 15, splash: 1.65, muzzle: 1, ports: [-0.13, 0.13] },
   cruiser: { style: 'rocket', speed: 14, splash: 1.5, muzzle: 0.85, ports: [-0.2, 0.2] },
-  sub: { style: 'torpedo', speed: 10, splash: 0, muzzle: 1 },
+  destroyer: { style: 'shell', speed: 23, splash: 0, muzzle: 0.9 },
+  sub: { style: 'seaMine', speed: 10, splash: 0, muzzle: 1 },
 }
 
 export const armed = (kind: Kind): kind is Attacker => defs[kind].damage > 0
 
 export function validTarget(kind: Kind, other: Entity) {
-  const a = defs[kind].target,
-    b = defs[other.kind].layer
-  return a === 'all' || (a === 'surface' && b !== 'air') || a === b
+  return canAttack(kind, other.kind)
 }
 
 export function portOffset(kind: Attacker, sequence: number) {
@@ -109,7 +113,9 @@ const radius = (e: Entity) =>
         ? 1.18
         : e.kind === 'builder'
           ? 0.27
-          : 0.58
+          : e.kind === 'jet'
+            ? 0.4
+            : 0.58
 
 // Earliest intersection along a complete tick segment. Testing only the two
 // endpoints would let fast projectiles skip a unit between adjacent frames.
@@ -138,18 +144,24 @@ function eligible(p: Projectile, e: Entity, config: Config) {
 // follow a live target and continue to the last known position after a loss.
 export function advance(p: Projectile, state: State, config: Config): false | { hits: Hit[] } {
   const { style, speed, splash } = profiles[p.kind]
-  if (style === 'rocket' || style === 'torpedo') {
+  if (style === 'rocket' || style === 'seaMine') {
     const target = state.entities.find((e) => e.id === p.target && e.hp > 0)
     if (target) p.dest = { x: target.x, y: target.y }
   }
   const remaining = distance(p, p.dest)
-  const fraction = remaining > 0 ? Math.min(1, speed / TICKS_PER_SECOND / remaining) : 1
+  const overhead = style === 'arc' || style === 'bomb'
+  const fraction =
+    style === 'bomb'
+      ? 1 / Math.max(1, BOMB_FALL_TICKS - (state.tick - p.tick) + 1)
+      : remaining > 0
+        ? Math.min(1, speed / TICKS_PER_SECOND / remaining)
+        : 1
   const dx = (p.dest.x - p.x) * fraction,
     dy = (p.dest.y - p.y) * fraction
   let hit: Entity | undefined,
     first = 1
   // Arcing rounds fly over the front line and resolve only at the marked point.
-  if (style !== 'arc') {
+  if (!overhead) {
     for (const e of state.entities) {
       if (!eligible(p, e, config)) continue
       const t = contact(p, dx, dy, e)
@@ -173,7 +185,7 @@ export function advance(p: Projectile, state: State, config: Config): false | { 
     for (const e of state.entities) {
       if (e === hit || !eligible(p, e, config)) continue
       const d = distance(p, e)
-      if (style === 'arc' && d <= radius(e)) hurt(e, p.damage)
+      if (overhead && d <= radius(e)) hurt(e, p.damage)
       else if (d < splash) hurt(e, Math.max(1, Math.round(p.damage * 0.7 * (1 - d / splash))))
     }
   }

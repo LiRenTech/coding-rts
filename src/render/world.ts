@@ -13,6 +13,7 @@ import {
 } from './buildGrid'
 import { CanvasWaves, Waves, waveStrength } from './waves'
 import { Forest } from './forest'
+import { Flows } from './flows'
 import { CombatView } from './combat'
 import { DESTRUCTION_TICKS, destructionTick } from './destruction'
 import { drawGoals, positionAt } from './goals'
@@ -21,10 +22,11 @@ import { TankTracks } from './tracks'
 import { mineFrame, mineOverlay, type MineLayer } from './mine'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
 import { SHADOW } from './lighting'
-import { building, buildingHalfSize, defs, isTower, type Kind } from '../game/catalog'
+import { building, buildingHalfSize, defs, isTower, trackedVehicle, type Kind } from '../game/catalog'
 import {
   W,
   H,
+  Tile,
   TICKS_PER_SECOND,
   TICK_MS,
   colors,
@@ -85,8 +87,11 @@ export class World {
   private painter?: Worker
   private waves?: Waves | CanvasWaves
   private water = 0
+  private lava = 0
   private forest = new Forest()
+  private flows = new Flows()
   private combat = new CombatView()
+  private submerged = new Container()
   private shadows = new Container()
   private pieces = new Container()
   // Exhaust crosses tile boundaries, so it must follow every building,
@@ -149,9 +154,12 @@ export class World {
       return
     }
     this.app.stage.addChild(this.world)
+    this.pieces.sortableChildren = true
     this.world.addChild(
       this.ground,
       this.closeGround,
+      this.submerged,
+      this.flows,
       this.forest,
       this.shadows,
       this.pieces,
@@ -181,6 +189,7 @@ export class World {
   }
   private layout() {
     this.water = this.frame ? waveStrength(this.view, this.frame.map) : 0
+    this.lava = this.frame ? waveStrength(this.view, this.frame.map, Tile.Lava) : 0
     this.world.scale.set(this.view.zoom)
     this.world.position.set(this.view.x, this.view.y)
     this.report(this.view)
@@ -306,15 +315,22 @@ export class World {
     shadow.tint = SHADOW.color
     shadow.alpha = building(e.kind) ? 0.27 : 0.38
     this.shadows.addChild(shadow)
-    this.pieces.addChild(unit)
+    if (e.kind === 'sub') {
+      this.submerged.addChild(unit)
+      unit.alpha = 0.68
+    } else this.pieces.addChild(unit)
     if (mine) {
       this.pieces.addChild(mine.machinery)
       this.exhaust.addChild(mine.smoke)
     }
     if (barrel) this.pieces.addChild(barrel)
     if (top) this.pieces.addChild(top)
+    if (defs[e.kind].layer === 'air') {
+      unit.zIndex = 1
+      if (top && barrel) top.zIndex = barrel.zIndex = 1
+    }
     this.symbols.addChild(icon)
-    const tracks = e.kind === 'tank' || e.kind === 'heavy' ? new TankTracks() : undefined
+    const tracks = trackedVehicle(e.kind) ? new TankTracks() : undefined
     return { unit, shadow, icon, top, barrel, tracks, mine, from: e, to: e }
   }
   private clearGround() {
@@ -323,6 +339,7 @@ export class World {
     this.closeGround.texture = Texture.EMPTY
     this.waves?.destroy()
     this.waves = undefined
+    this.flows.reset([])
     this.overview?.destroy(true)
     this.overview = undefined
     if (this.detail) {
@@ -335,7 +352,9 @@ export class World {
   private loadGround(map: Terrain) {
     this.clearGround()
     const ctx = canvas(W * OVERVIEW_PITCH, H * OVERVIEW_PITCH)
-    this.forest.reset(paintGround(map, ctx, OVERVIEW_PITCH, 'collect'))
+    const { trees, falls } = paintGround(map, ctx, OVERVIEW_PITCH, 'collect')
+    this.forest.reset(trees)
+    this.flows.reset(falls)
     this.overview = Texture.from(ctx.canvas)
     this.overview.source.scaleMode = 'linear'
     this.ground.texture = this.overview
@@ -469,9 +488,9 @@ export class World {
     if (this.view.step(dt)) this.layout()
     const far = this.size < 9
     if (this.frame.speed) this.elapsed += dt
-    const movingWater = this.water > 0 && !!this.detail
+    const movingLiquid = (this.lava > 0 || this.water > 0) && !!this.detail
     const gpu = this.app.renderer.type === RendererType.WEBGL
-    const waterFrame = movingWater ? Math.floor(this.elapsed * (gpu && this.size >= 12 ? 24 : 12)) : 0
+    const waterFrame = movingLiquid ? Math.floor(this.elapsed * (gpu && this.size >= 12 ? 24 : 12)) : 0
     if (!this.redraw && !this.mark && waterFrame === this.waterFrame) return
     this.waterFrame = waterFrame
     this.redraw =
@@ -482,24 +501,22 @@ export class World {
     const detail = clamp((this.size - 7.5) / 3, 0, 1)
     const alpha = this.detail ? detail : 0
     this.closeGround.alpha = alpha
-    this.closeGround.visible = alpha > 0 && !(movingWater && gpu)
-    if (movingWater && !this.waves) {
-      // The shader replaces the close terrain draw. Canvas adds only reflections.
-      const layer = gpu ? new Waves(this.detail!) : new CanvasWaves(this.frame.map)
-      this.waves = this.world.addChildAt(layer, this.world.getChildIndex(this.forest))
+    this.closeGround.visible = alpha > 0 && !(movingLiquid && gpu)
+    if (movingLiquid && !this.waves) {
+      const layer = gpu
+        ? new Waves(this.detail!, this.overview!, this.frame.map)
+        : new CanvasWaves(this.frame.map)
+      this.waves = this.world.addChildAt(layer, this.world.getChildIndex(this.submerged))
     }
     if (this.waves) {
-      this.waves.visible = movingWater
-      if (movingWater) {
-        // Inland maps have gentler ripples and less surf than the open sea.
-        const wind = this.frame.map.seaLane ? 1 : 0.65
-        this.waves.animate(this.view, this.elapsed * wind, this.water * wind, alpha)
-      }
+      this.waves.visible = movingLiquid
+      if (movingLiquid) this.waves.animate(this.view, this.elapsed, this.water, this.lava, alpha)
     }
-    this.ground.visible = alpha < 1
+    this.ground.visible = alpha < 1 && !(movingLiquid && gpu)
+    if (movingLiquid) this.flows.animate(this.view, this.elapsed)
     this.forest.renderTrees(this.view, alpha)
     this.pieces.visible = this.shadows.visible = this.exhaust.visible = detail > 0
-    this.pieces.alpha = this.shadows.alpha = this.exhaust.alpha = detail
+    this.submerged.alpha = this.pieces.alpha = this.shadows.alpha = this.exhaust.alpha = detail
     this.symbols.visible = detail < 1
     this.symbols.alpha = 1 - detail
     const { state, live, config, selected, build, builders } = this.frame,
@@ -570,7 +587,8 @@ export class World {
         x <= this.width + 3 * s + 45 &&
         y <= this.height + 4 * s + 35
       icon.visible = detail < 1 && visible
-      unit.visible = shadow.visible = visible && detail > 0
+      unit.visible = visible && detail > 0
+      shadow.visible = unit.visible && e.kind !== 'sub'
       if (top) top.visible = unit.visible
       if (barrel) barrel.visible = unit.visible
       if (mine) {

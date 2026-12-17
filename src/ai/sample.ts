@@ -1,15 +1,15 @@
 export const sample = `// 每个游戏秒执行一次。修改集结数量试试。
-function onTick({ me, units, enemies, gold, time }) {
+function onTick({ units, enemies, gold, defs }) {
   const orders = []
   const army = units.filter(u => u.kind === "tank")
   const base = enemies.find(u => u.kind === "hq") ||
     enemies.find(u => ["factory", "airfield", "port"].includes(u.kind)) ||
-    enemies.find(u => !u.building)
+    enemies.find(u => !u.building && defs.tank.targets.includes(u.kind))
 
   for (const u of units) {
-    if (u.kind === "factory" && !u.buildRemaining && u.queue.length === 0 && gold >= 90) {
+    if (u.kind === "factory" && !u.buildRemaining && u.queue.length === 0 && gold >= defs.tank.cost) {
       orders.push({ type: "train", id: u.id, kind: "tank" })
-      gold -= 90
+      gold -= defs.tank.cost
     }
   }
 
