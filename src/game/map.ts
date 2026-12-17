@@ -81,7 +81,7 @@ export function generate(seed: number, count: number): Terrain {
   const { tiles, ocean } = landforms(seed)
   const seaLane = ocean ? SEA_LANE : 0
   const starts = startingPoints(tiles, count, seed, seaLane)
-  const map = { tiles, starts, seed, seaLane }
+  const map = { tiles, starts, seed, seaLane, bridgeAxis: new Map<number, number>() }
   clearBases(map)
   connectStarts(map)
   return map

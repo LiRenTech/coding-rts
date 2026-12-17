@@ -210,7 +210,6 @@ export function art(kind: Kind, p: number, part: LayerArt = 'whole', leftTrack =
     // Keep the tall factory roofs and foundations centred in the three-tile preview.
     c.translate(32, factory ? 31 : 34)
     const size = kind === 'hq' ? 24 : 21
-    b(-size + 1, -size + 10, size * 2 + 4, size * 2 - 5, '#172f35a0')
     panel(-size, -size + 6, size * 2, 2 * size - 6, steel, dark, light)
     b(-size + 2, -size + 8, 2 * size - 4, 2 * size - 10, '#56606a')
     for (let i = -size + 3; i < size - 4; i += 6) b(i, size - 3, 3, 2, yellow)

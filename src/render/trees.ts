@@ -54,9 +54,6 @@ export function paintTree(c: Ctx, species: Species, variant: number, r: () => nu
     c.fillStyle = color
     c.fillRect(Math.round(x), Math.round(y), Math.round(width), Math.round(height))
   }
-  box('#13301f50', 2 - w, -1, 2 * w, 2)
-  box('#13301f48', 2 - w * 0.7, -2, 1.4 * w, 4)
-  box('#13301f42', -2, -1, 5, 2)
   const bark = species === 'birch' ? '#3a4130' : '#483626'
   const wood = species === 'birch' ? '#e5dea9' : '#976534'
   const trunk = h >= 20 ? 3 : 2

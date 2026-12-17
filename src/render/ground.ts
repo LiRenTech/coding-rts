@@ -1,5 +1,7 @@
 import { noise, rng, stream } from '../game/random'
 import { climate, soil, terrainColor, treeSpecies, type Species } from './biomes'
+import { paintBridges } from './bridges'
+import { SHADOW } from './lighting'
 import { mountainRelief, Surface, tintMountain } from './mountains'
 import { paintTree, type Tree } from './trees'
 import { W, H, Tile, clamp, idx, cell, distance, type Terrain } from '../game/model'
@@ -35,10 +37,7 @@ export function poly(c: Ctx, color: string, points: number[]) {
     for (let i = 0; i < row.length; i += 2) c.fillRect(row[i], y, row[i + 1] - row[i] + 1, 1)
   }
 }
-function sprites(
-  scale: number,
-  paint: (c: Ctx, x: number, y: number, r: () => number, variant: number) => void,
-) {
+function treeSprites(scale: number, species: Species) {
   const size = 48 * scale,
     variants = 32
   const surface = (side: number) =>
@@ -46,59 +45,54 @@ function sprites(
       ? canvas(side * variants, side)
       : new OffscreenCanvas(side * variants, side).getContext('2d')!
   const full = surface(48)
+  const shadows = surface(48)
+  shadows.imageSmoothingEnabled = false
   const random = rng(937)
-  for (let i = 0; i < variants; i++) paint(full, i * 48 + 24, 32, random, i / variants)
+  for (let i = 0; i < variants; i++) {
+    const x = i * 48 + 24
+    full.save()
+    full.translate(x, 32)
+    paintTree(full, species, i / variants, random)
+    full.restore()
+    // Project the actual branches from their root, once per variant.
+    // Spread the crown across the light so narrow trunks stay connected.
+    shadows.save()
+    shadows.translate(x, 32)
+    shadows.transform(0.84, -0.25, -0.3 * SHADOW.x, -0.3 * SHADOW.y, 0, 0)
+    shadows.drawImage(full.canvas, x - 24, 0, 48, 48, -24, -32, 48, 48)
+    shadows.restore()
+    rect(shadows, SHADOW.color, x - 2, 31, 5, 3)
+  }
+  shadows.globalCompositeOperation = 'source-in'
+  rect(shadows, SHADOW.color + '49', 0, 0, 48 * variants, 48)
   // Downsample the finished pixels once. Scaling individual leaf strokes
   // would leave transparent gaps in the overview.
-  const sheet = scale === 1 ? full : surface(size)
-  if (sheet !== full) {
+  function scaled(source: Ctx) {
+    if (scale === 1) return source.canvas
+    const sheet = surface(size)
     sheet.imageSmoothingEnabled = true
     sheet.imageSmoothingQuality = 'high'
-    sheet.drawImage(full.canvas, 0, 0, size * variants, size)
+    sheet.drawImage(source.canvas, 0, 0, size * variants, size)
+    return sheet.canvas
   }
-  return (c: Ctx, x: number, y: number, variant: number) => {
+  const sheets = { tree: scaled(full), shadow: scaled(shadows) }
+  return (c: Ctx, x: number, y: number, variant: number, layer: keyof typeof sheets) => {
     const sx = Math.floor(variant * variants) * size
-    c.drawImage(sheet.canvas, sx, 0, size, size, x - 24, y - 32, 48, 48)
+    c.drawImage(sheets[layer], sx, 0, size, size, x - 24, y - 32, 48, 48)
   }
 }
 
-function bridge(c: Ctx, x: number, y: number, horizontal: boolean, first: boolean, last: boolean) {
-  c.save()
-  c.translate(x, y)
-  if (!horizontal) c.rotate(Math.PI / 2)
-  rect(c, '#11475499', -8, -3, 16, 13)
-  rect(c, '#4f412c', -8, -7, 16, 14)
-  for (let i = -8; i < 8; i += 4) {
-    rect(c, '#ae895c', i, -6, 3, 12)
-    rect(c, '#ccaa7a', i, -6, 1, 11)
-    rect(c, '#977044', i, 4, 3, 2)
-  }
-  for (const i of [-7, 5]) {
-    rect(c, '#68442d', -8, i, 16, 2)
-    rect(c, '#dcc095', -8, i, 16, 1)
-    for (const a of first && last ? [-7, 5] : last ? [5] : [-7]) {
-      rect(c, '#423529', a - 1, i - 2, 4, 5)
-      rect(c, '#ebd5ae', a, i - 2, 2, 2)
-    }
-  }
-  c.restore()
-}
 export const OVERVIEW_PITCH = 6
 export function treeBrush(pitch: number) {
-  const brushes = new Map<Species, ReturnType<typeof sprites>>()
-  return (c: Ctx, tree: Tree, x = tree.x, y = tree.y) => {
+  const brushes = new Map<Species, ReturnType<typeof treeSprites>>()
+  return (c: Ctx, tree: Tree, layer: 'tree' | 'shadow', x = tree.x, y = tree.y) => {
     const { species, variant } = tree
     let draw = brushes.get(species)
     if (!draw) {
-      draw = sprites(pitch / S, (sheet, a, b, r, v) => {
-        sheet.save()
-        sheet.translate(a, b)
-        paintTree(sheet, species, v, r)
-        sheet.restore()
-      })
+      draw = treeSprites(pitch / S, species)
       brushes.set(species, draw)
     }
-    draw(c, x, y, variant)
+    draw(c, x, y, variant, layer)
   }
 }
 
@@ -252,7 +246,7 @@ export function paintGround(
         rect(c, '#a5eac928', x, y - 1, width, 1)
         if (pair) rect(c, '#0d57662a', x + 2, y + offset, 1, 1)
       }
-    } else if (mask[i] === Surface.Land && dist[i] > 18 * scale) {
+    } else if (mask[i] < Surface.Rock && dist[i] > 18 * scale) {
       const light = r() < 0.43
       const u = x / pitch,
         v = y / pitch
@@ -280,11 +274,10 @@ export function paintGround(
   }
   c.save()
   c.scale(scale, scale)
-  const tree = forest === 'bake' ? treeBrush(pitch) : undefined
   const trees: Tree[] = []
   const plant = (sapling: Tree) => {
-    if (tree) tree(c, sapling)
-    else trees.push(sapling)
+    if (map.bridgeAxis.has(idx(sapling.x / S, sapling.y / S))) return
+    trees.push(sapling)
   }
   // Keep coverage independent of sprite choices, including in the worker
   // that skips trees but still needs to know where to put small rocks.
@@ -350,33 +343,14 @@ export function paintGround(
         }
       }
     }
-  // Look for a continuous deck or a landing, including across streams only
-  // one cell wide. Draw last to keep crossings visible under tall peaks.
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i] !== Tile.Bridge) continue
-    const { x, y } = cell(i)
-    const alignment = (step: number) => {
-      let score = 0
-      for (const sign of [-1, 1])
-        for (let d = 1; d <= 3; d++) {
-          const j = i + sign * step * d
-          if (step === 1 && Math.floor(j / W) !== Math.floor(y)) break
-          if (tiles[j] !== Tile.Bridge) {
-            score += tiles[j] === Tile.Land ? 1 : -3
-            break
-          }
-          score++
-        }
-      return score
-    }
-    const horizontal = alignment(1) >= alignment(W),
-      step = horizontal ? 1 : W
-    if (compact) {
-      rect(c, '#544937', x * S - 8, y * S - 8, 16, 16)
-      if (horizontal) rect(c, '#cfae7d', x * S - 8, y * S - 5, 16, 10)
-      else rect(c, '#cfae7d', x * S - 5, y * S - 8, 10, 16)
-    } else bridge(c, x * S, y * S, horizontal, !water(i - step), !water(i + step))
+  if (forest === 'bake') {
+    const draw = treeBrush(pitch)
+    for (const t of trees) draw(c, t, 'shadow')
+    for (const t of trees) draw(c, t, 'tree')
+    trees.length = 0
   }
   c.restore()
+  // Paint above the shoreline and any overhanging mountain relief.
+  paintBridges(c, map, pitch)
   return trees
 }

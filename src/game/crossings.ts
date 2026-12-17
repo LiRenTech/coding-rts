@@ -3,7 +3,7 @@ import { W, H, Tile, idx, type Terrain } from './model'
 // Route a 2×2 footprint around the bases in geographic order. Existing ground
 // is cheap, a pass costs more, and long bridges are the last resort. Updating
 // the costs after each route lets nearby paths share a crossing.
-export function connectStarts({ tiles, starts, seaLane }: Terrain) {
+export function connectStarts({ tiles, starts, seaLane, bridgeAxis }: Terrain) {
   const order = [...starts].sort(
     (a, b) => Math.atan2(a.y - H / 2, a.x - W / 2) - Math.atan2(b.y - H / 2, b.x - W / 2),
   )
@@ -21,9 +21,17 @@ export function connectStarts({ tiles, starts, seaLane }: Terrain) {
   for (let y = seaLane; y < H - 1 - seaLane; y++)
     for (let x = seaLane; x < W - 1 - seaLane; x++) update(idx(x, y))
 
-  function open(i: number) {
-    for (const offset of offsets) {
-      const j = i + offset
+  // The previous 2×2 footprint is already clear. Only its leading edge
+  // advances. Keep that pair together even when just one half is wet.
+  function open(i: number, step: number) {
+    const axis = Math.abs(step)
+    const a = i + Math.max(step, 0),
+      b = a + (axis === 1 ? W : 1)
+    if (tiles[a] === Tile.Water || tiles[b] === Tile.Water) {
+      bridgeAxis.set(a, axis)
+      bridgeAxis.set(b, axis)
+    }
+    for (const j of [a, b]) {
       if (tiles[j] !== Tile.Water && tiles[j] !== Tile.Rock) continue
       tiles[j] = tiles[j] === Tile.Water ? Tile.Bridge : Tile.Land
       for (const delta of offsets) if (cost[j - delta]) update(j - delta)
@@ -64,14 +72,14 @@ export function connectStarts({ tiles, starts, seaLane }: Terrain) {
     const src = idx(a.x, a.y),
       end = idx(b.x, b.y)
     route(src, end)
-    for (let i = end; i !== src; i = parent[i]) open(i)
+    for (let i = end; i !== src; i = parent[i]) open(parent[i], parent[i] - i)
   }
 }
 
 // Connect substantial valleys and neighbouring islands even when nobody
 // spawned there. Label open regions, then take the shortest straight gaps
 // first, skipping any that already have a route.
-function joinRegions(cost: Uint8Array, open: (i: number) => void) {
+function joinRegions(cost: Uint8Array, open: (i: number, step: number) => void) {
   const labels = new Int32Array(cost.length),
     queue = new Int32Array(cost.length)
   const sizes = [0]
@@ -113,6 +121,6 @@ function joinRegions(cost: Uint8Array, open: (i: number) => void) {
       b = root(labels[to])
     if (a === b) continue
     group[b] = a
-    for (let j = from + step; j < to; j += step) open(j)
+    for (let j = from + step; j < to; j += step) open(j, step)
   }
 }

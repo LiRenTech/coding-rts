@@ -6,6 +6,7 @@ import { waveStrength } from '../src/render/waves'
 
 const terrain = (tile: Tile): Terrain => ({
   tiles: new Uint8Array(W * H).fill(tile),
+  bridgeAxis: new Map(),
   starts: [],
   seed: 0,
   seaLane: 0,

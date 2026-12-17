@@ -11,7 +11,7 @@ import { billow, dustCloud, stamp } from './smoke'
 // Coordinates below use the native 16-pixel terrain grid. A tree belongs to
 // the chunk containing its trunk, with room to paint across the boundary.
 const CHUNK = S * 16
-const PAD = 16
+const PAD = 24 // Include the projected crowns of trees at the edge of a chunk.
 const TOP = 32
 const REVEAL_START = 0.06
 const REVEAL_DURATION = 0.15
@@ -196,7 +196,8 @@ export class Forest extends Container {
     if (!patch.dirty) return
     const draw = this.brush(pitch)
     ctx.clearRect(g.x, g.y, CHUNK + 2 * PAD, CHUNK + TOP + PAD)
-    for (const t of g.trees) if (!this.removed.has(t)) draw(ctx, t)
+    for (const t of g.trees) if (!this.removed.has(t)) draw(ctx, t, 'shadow')
+    for (const t of g.trees) if (!this.removed.has(t)) draw(ctx, t, 'tree')
     sprite.texture.source.update()
     patch.dirty = false
   }
@@ -248,7 +249,7 @@ export class Forest extends Container {
           c.rotate((dx < 0 ? -1 : 1) * (0.9 + tree.variant * 0.4) * u ** 2)
           c.scale(1 - u * 0.28, 1 - u * 0.62)
           c.globalAlpha = 1 - u ** 3
-          draw(c, tree, 0, 0)
+          draw(c, tree, 'tree', 0, 0)
           c.restore()
         }
       }

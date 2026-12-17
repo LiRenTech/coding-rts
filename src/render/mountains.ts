@@ -1,14 +1,18 @@
 import { clamp, H, Tile, W, type Terrain } from '../game/model'
 import { noise } from '../game/random'
 import { terrainColor } from './biomes'
+import { SHADOW } from './lighting'
 
 export enum Surface {
   Water,
   Land,
-  Shadow,
+  Shadow, // Values up to Rock - 1 encode increasingly dark ground shadows.
   Rock = 0x10,
   Foothill = 0x20,
 }
+
+const shadowInk = terrainColor(SHADOW.color.slice(1))
+const shadowLevels = Surface.Rock - Surface.Shadow
 
 const stone = [
   '10232b',
@@ -51,11 +55,14 @@ export function mountainRelief(map: Terrain, pitch: number, mask: Uint8Array) {
   const width = W * pitch,
     height = H * pitch
   const horizon = new Int32Array(width)
+  const cast = new Float32Array(width)
   const overhang = Math.floor(0.17 * pitch)
   const projection = 0.8 * pitch
+  const shadowReach = 1.2 * pitch
   const rows = Array.from({ length: 3 }, () => new Float32Array(width))
   const scanline = new Float32Array(W)
-  function profile(row: number, heights: Float32Array) {
+  function profile(line: number, heights: Float32Array) {
+    const row = (line + 0.5) / pitch
     const north = clamp(row - 0.5, 0, H - 1)
     const above = Math.floor(north) * W,
       below = Math.min(above + W, (H - 1) * W)
@@ -71,10 +78,16 @@ export function mountainRelief(map: Terrain, pitch: number, mask: Uint8Array) {
       const across = west - left
       const inside = scanline[left] * (1 - across) + scanline[right] * across - 0.5
       heights[pixel] = 0
-      if (inside < -0.15) continue
+      if (inside < -0.35) continue
       const chip = sample(col * 2.7 - row * 0.9, row * 2.2 + col * 0.9)
       const distance = inside + 0.12 * chip
-      if (distance <= 0) continue
+      if (distance <= 0) {
+        // Close to the foot less sky is visible, even on the sunlit side.
+        const i = line * width + pixel
+        if (distance > -0.23 && mask[i] === Surface.Land)
+          mask[i] += Math.round(6 * (1 + distance / 0.23) ** 2)
+        continue
+      }
       const mass = sample(col / 10, row / 10)
       const spur = sample((col - row * 0.48) / 2.9, (row + col * 0.48) / 3.1)
       const fold = sample((col + 0.5 * row) / 6 + 44, (row - 0.6 * col) / 4.2 + 0.52 * mass)
@@ -90,30 +103,44 @@ export function mountainRelief(map: Terrain, pitch: number, mask: Uint8Array) {
       heights[pixel] = (distance / (distance + 2.1)) * Math.max(0.45, relief)
     }
   }
-  profile(-0.5 / pitch, rows[2])
-  profile(0.5 / pitch, rows[0])
-  const shadow = Math.round(0.2 * pitch)
+  profile(-1, rows[2])
+  profile(0, rows[0])
   for (let row = 0; row < height + 4 * pitch; row++) {
     const above = rows[(row + 2) % 3],
       current = rows[row % 3],
       below = rows[(row + 1) % 3]
-    profile((row + 1.5) / pitch, below)
-    for (let col = 0; col < width; col++) {
+    profile(row + 1, below)
+    // Sweep right to left so the ray arriving from the northwest still
+    // reads the previous row. Keep the higher of that ray and this ridge.
+    for (let col = width - 1; col >= 0; col--) {
       const level = current[col]
+      const incoming = col >= SHADOW.x ? cast[col - SHADOW.x] - SHADOW.y : 0
+      const reach = level * shadowReach
+      cast[col] = Math.max(reach, incoming)
       if (level <= 0) {
         horizon[col] = Math.max(0, row + 1 - overhang)
+        const i = row * width + col
+        if (incoming > 0 && mask[i] >= Surface.Land && mask[i] < Surface.Rock) {
+          // The last fraction of a tile fades back into the local soil.
+          const strength = Math.min(1, incoming / (pitch * 0.3))
+          mask[i] = Math.max(mask[i], Surface.Land + Math.round(strength * shadowLevels))
+        }
         continue
       }
-      const foot = (row + shadow) * width + col + shadow
-      if (col + shadow < width && mask[foot] === Surface.Land) mask[foot] = Surface.Shadow
       const top = Math.max(horizon[col], row - Math.round(level * projection))
       const end = Math.min(height, row + 1 - Math.round(below[col] * projection))
       if (end <= top) continue
       const east = (((current[col + 1] ?? level) - (current[col - 1] ?? level)) * pitch) / 2
       const south = ((below[col] - above[col]) * pitch) / 2
       const slope = east * east + south * south
-      const light = (east + 0.48 * south) / Math.sqrt(1 + slope)
-      const shade = 3.1 + 5 * light + 0.68 * level + Math.max(0, level - 2.8) * 2
+      const light = (east + (SHADOW.y / SHADOW.x) * south) / Math.sqrt(1 + slope)
+      const occlusion = clamp((incoming - reach) / (pitch * 0.35), 0, 1)
+      const shade =
+        3.1 +
+        5 * light +
+        0.68 * level +
+        Math.max(0, level - 2.8) * 2 -
+        occlusion * (1.2 + 3 * Math.max(0, light))
       const surface = level < 2 && slope < 1.35 ? Surface.Foothill : Surface.Rock
       const tone = clamp(Math.round(shade - Math.max(0, 0.18 - level) * 12), 0, stone.length - 1)
       for (let line = top; line < end; line++) {
@@ -125,6 +152,11 @@ export function mountainRelief(map: Terrain, pitch: number, mask: Uint8Array) {
 }
 
 export function tintMountain(ground: number, surface: number) {
-  if (surface === Surface.Shadow) return 0xff000000 | (((ground & 0xf8f8f8) >>> 3) * 7)
+  if (surface < Surface.Rock) {
+    const opacity = (0.31 * (surface - Surface.Land)) / shadowLevels
+    const channel = (shift: number) =>
+      Math.round(((ground >>> shift) & 255) * (1 - opacity) + ((shadowInk >>> shift) & 255) * opacity)
+    return 0xff000000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+  }
   return 0xff000000 | (((ground & 0xfefefe) + (stone[surface & 0x0f] & 0xfefefe)) >>> 1)
 }

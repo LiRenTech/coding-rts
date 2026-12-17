@@ -20,6 +20,7 @@ import { art, chassisHalfSize, spriteScale, strategicIcon, type LayerArt } from 
 import { TankTracks } from './tracks'
 import { mineFrame, mineOverlay, type MineLayer } from './mine'
 import { paintGround, S, OVERVIEW_PITCH, canvas } from './ground'
+import { SHADOW } from './lighting'
 import { building, buildingHalfSize, defs, isTower, type Kind } from '../game/catalog'
 import {
   W,
@@ -299,7 +300,7 @@ export class World {
         s.anchor.set(0.5)
         s.scale.set(scale)
       }
-    shadow.tint = 0x102229
+    shadow.tint = SHADOW.color
     shadow.alpha = building(e.kind) ? 0.27 : 0.38
     this.shadows.addChild(shadow)
     this.pieces.addChild(unit)
@@ -628,8 +629,8 @@ export class World {
             if (this.frame.speed) this.redraw = true
           } else top.rotation = barrel.rotation
         }
-        const off = defs[e.kind].layer === 'air' ? 6 : isTower(e.kind) ? 1.5 : building(e.kind) ? 3 : 1
-        shadow.position.set(unit.x + off * 0.64, unit.y + off)
+        const off = defs[e.kind].layer === 'air' ? 5 : isTower(e.kind) ? 1.5 : building(e.kind) ? 3 : 1
+        shadow.position.set(unit.x + off * SHADOW.x, unit.y + off * SHADOW.y)
         shadow.rotation = unit.rotation
         if (!far && selectedUnit && !box)
           ring(pos, e.kind === 'builder' ? 0.53 : 0.99, '#efffaf', 1, '#cefb6133')
