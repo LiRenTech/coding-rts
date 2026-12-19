@@ -1,6 +1,6 @@
 import type { Point } from '../game/model'
 import type { Species } from './biomes'
-import type { Ctx } from './ground'
+import type { Ctx } from './drawing'
 
 export type Tree = Point & { species: Species; variant: number }
 

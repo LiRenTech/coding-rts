@@ -1,0 +1,67 @@
+dialog {
+  background: #141c26;
+  color: var(--ink);
+  border: 1px solid #394552;
+  border-radius: 14px;
+  box-shadow: 0 20px 90px #0007;
+  padding: 0;
+  width: min(520px, 92vw);
+  max-height: 90dvh;
+  scrollbar-width: thin;
+}
+dialog::backdrop {
+  background: #050911a8;
+  backdrop-filter: blur(5px);
+}
+dialog:has(.result)::backdrop {
+  top: var(--match-height);
+}
+.dialog-title {
+  height: 65px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 22px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  gap: 10px;
+}
+.dialog-title > svg,
+.result > svg {
+  color: var(--lime);
+}
+.dialog-title button {
+  margin-left: auto;
+}
+article,
+.result {
+  padding: 20px 26px;
+}
+article h3 {
+  color: var(--lime);
+  margin-bottom: 4px;
+}
+article h3:not(:first-child),
+article h2 + p {
+  margin-top: 16px;
+}
+article p,
+.result p {
+  color: #bfccd7;
+  font-size: 0.92rem;
+  line-height: 1.75;
+}
+footer {
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+  gap: 10px;
+}
+footer .secondary {
+  height: 44px;
+}
+.result {
+  text-align: center;
+  padding: 35px 22px;
+}
+.result h2 {
+  margin: 9px;
+}

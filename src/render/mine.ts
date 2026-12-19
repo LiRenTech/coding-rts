@@ -1,5 +1,5 @@
 import { TICKS_PER_SECOND, clamp } from '../game/model'
-import { canvas, poly, rect } from './ground'
+import { canvas, poly, rect } from './drawing'
 import { billow, stamp } from './smoke'
 
 const ink = '#192630',

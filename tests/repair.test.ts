@@ -5,13 +5,14 @@ import { buildingHalfSize, defs } from '../src/game/catalog'
 import { Engine } from '../src/game/engine'
 import { TICKS_PER_SECOND, Tile, visibleTowerRange } from '../src/game/model'
 import { newSlot } from '../src/ui/settings'
+import { builder, advanceTicks } from './fixtures'
 
 function setup(watch = false) {
   const engine = new Engine({ seed: 427681, watch, slots: [0, 1, 2].map(newSlot) })
   engine.config.slots[2].team = 0
   engine.map.tiles.fill(Tile.Land)
   engine.state.players[0].gold = 5000
-  const worker = engine.state.entities.find((unit) => unit.p === 0 && unit.kind === 'builder')!
+  const worker = builder(engine)
   Object.assign(worker, { x: 100.5, y: 83.5 })
   engine.order(0, { type: 'build', id: worker.id, x: 100, y: 80, kind: 'repairTower' })
   const tower = engine.state.entities.at(-1)!
@@ -26,7 +27,7 @@ function setup(watch = false) {
 }
 
 function completeTower(engine: Engine) {
-  for (let tick = 0; tick < defs.repairTower.seconds * TICKS_PER_SECOND; tick++) engine.step()
+  advanceTicks(engine, defs.repairTower.seconds * TICKS_PER_SECOND)
 }
 
 test('a 3×3 repair tower activates after completion and services only one friendly target at a time', () => {
@@ -43,7 +44,7 @@ test('a 3×3 repair tower activates after completion and services only one frien
   completeTower(engine)
   assert.equal(own.hp, 100)
   tower.hp = 10
-  for (let tick = 0; tick < TICKS_PER_SECOND; tick++) engine.step()
+  advanceTicks(engine, TICKS_PER_SECOND)
   assert.equal(own.hp, 100 + defs.repairTower.repairPerSecond)
   assert.equal(tower.hp, 10)
   assert.equal(ally.hp, 150)
@@ -118,7 +119,7 @@ test('construction support requires an active crew and completes once without he
   assert.equal(engine.repairGoal(tower.id)?.active, false)
   assert.equal(site.buildRemaining, remaining - 2)
   engine.order(0, { type: 'assist', ids: [worker.id], target: site.id })
-  for (let tick = 0; tick < (remaining - 2) / 2; tick++) engine.step()
+  advanceTicks(engine, (remaining - 2) / 2)
   assert.equal(site.buildRemaining, 0)
   assert.equal(site.hp, defs.factory.hp)
   assert.equal(engine.buildTarget(worker.id), null)
@@ -135,7 +136,7 @@ test('multiple towers can help a crew without carrying work over to the next que
   const second = engine.state.entities.at(-1)!
   assert.equal(second.kind, 'repairTower')
   assert.notEqual(second.id, tower.id)
-  for (let tick = 0; tick < (defs.repairTower.seconds * TICKS_PER_SECOND) / 2; tick++) engine.step()
+  advanceTicks(engine, (defs.repairTower.seconds * TICKS_PER_SECOND) / 2)
   assert.equal(second.buildRemaining, 0)
   engine.order(0, { type: 'build', id: worker.id, kind: 'mine', x: 100, y: 86, end: { x: 103, y: 86 } })
   const site = engine.state.entities.at(-1)!

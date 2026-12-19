@@ -1,3 +1,4 @@
+import { STARTING_GOLD, STARTING_TANK_OFFSETS } from './rules'
 import { generate } from './map'
 import { building, defs, type Kind } from './catalog'
 import { W, H, type Entity, type Point, type State } from './model'
@@ -29,7 +30,7 @@ export function createScenario(seed: number, playerCount: number) {
     fx: [],
     winner: null,
     notice: '',
-    players: map.starts.map(() => ({ gold: 480, kills: 0, alive: true })),
+    players: map.starts.map(() => ({ gold: STARTING_GOLD, kills: 0, alive: true })),
   }
   const add = (p: number, kind: Kind, pos: Point) => {
     state.entities.push(createEntity(state.entities.length + 1, p, kind, pos))
@@ -41,7 +42,7 @@ export function createScenario(seed: number, playerCount: number) {
     // Starting buildings share tile edges with the HQ, just like new sites.
     add(p, 'factory', { x: x + (sign * (defs.hq.footprint + defs.factory.footprint)) / 2, y })
     add(p, 'mine', { x: x - (sign * (defs.hq.footprint + defs.mine.footprint)) / 2, y: y + side })
-    for (const dx of [-1.5, 0.5, 2.5])
+    for (const dx of STARTING_TANK_OFFSETS)
       add(p, 'tank', { x: x + dx * sign, y: y + (3.2 - Math.abs(dx) * 0.14) })
     add(p, 'builder', { x, y: y - 4 })
   })

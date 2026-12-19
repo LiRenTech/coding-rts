@@ -1,7 +1,7 @@
 import { BufferImageSource, Container, Mesh, MeshGeometry, Shader, Sprite, Texture } from 'pixi.js'
 import { H, W, Tile, clamp, type Terrain } from '../game/model'
 import { rng } from '../game/random'
-import { canvas, S } from './ground'
+import { canvas, S } from './drawing'
 import type { Viewport } from './camera'
 
 // Re-evaluate only on a camera or map change. Large displays can fit the

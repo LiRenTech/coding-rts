@@ -149,11 +149,14 @@ function onTick({ units, gold }) {
 
 ## 工程结构
 
+按功能查找源码、关联测试和模拟约定，见[开发导航](AGENTS.md)。
+
 - `src/game/catalog.ts` 定义单位和建筑的属性、收入和生产关系。引擎、内置 AI、渲染和界面共用这份数据。
+- `src/game/rules.ts` 集中管理初始资源、模拟频率和人口等限制。`production.ts` 的 `planProduction` 同时计算界面预览和引擎实际排产的数量与费用。
 - `src/game/scenario.ts` 为大厅预览和实际对局创建相同的初始状态。`map.ts` 负责选址和整理出生区，`pathfinding.ts` 负责直线通行检查和共享寻路，`formation.ts` 分配队形和空军攻击位置。
-- `src/game/construction.ts` 统一判断选址和施工可达性，`src/game/engine.ts` 验证指令并推进模拟。`simulation.worker.ts` 负责固定步长调度和 AI 调用。
-- `src/render` 使用 Canvas 程序化绘制地表与像素素材，PixiJS 渲染战场和实体，独立覆盖层绘制选择框、标记和战斗效果。
-- `src/main.tsx` 组装界面并处理对局快捷键。`src/ui` 包含战场、控制面板、弹窗和 CodeMirror 编辑器。`useSimulation.ts` 管理模拟线程与对局状态，`settings.ts` 管理席位和本地存储。
+- `src/game/engine.ts` 分发指令、推进模拟并输出快照。`simulation.ts` 管理对局状态，`simulation.worker.ts` 负责固定步长调度和 AI 调用。建造选址和队列分别在 `construction.ts`、`buildQueue.ts`，移动和索敌分别在 `movement.ts`、`targeting.ts`。
+- `src/render/world.ts` 组织 PixiJS 战场、单位、状态和预览图层。`src/render/art/` 用 Canvas 绘制各类单位和建筑的像素素材。
+- `src/main.tsx` 组装界面并处理对局快捷键。`src/ui/match/` 包含对局侧栏组件，`src/ui/useBattlefieldInput.ts` 处理战场输入。`useSimulation.ts` 管理模拟线程与对局状态，`settings.ts` 管理席位和本地存储。`src/style.css` 按顺序加载 `src/styles/` 下的样式。
 - `src/ai/presets.ts` 提供三份可直接编辑的 JavaScript 源码。`sandbox.ts` 在 QuickJS 中执行所有电脑玩家的脚本，通过 `Engine.order` 提交指令。
 - `src/game/landforms.ts` 在 224 × 168 的网格上叠加多尺度噪声、山脊、放射状湖岛和分支河道。`crossings.ts` 优先连接相邻谷地和岛屿，再按跨水、穿山的代价为基地间开辟至少两格宽的通路。`src/render/biomes.ts` 为远近景提供同一套气候和地表色板。
 - 远景以地形简图和阵营图标显示整个战场。近景地表由独立 Worker 绘制，切换视角时在两级细节之间渐变。单位按最短角度连续转向，坦克车身与炮塔分开，近景显示旋翼和水波动画。
@@ -161,14 +164,18 @@ function onTick({ units, gold }) {
 
 ## 验证与发布
 
+开发时可以按改动范围选择命令。
+
 ```sh
-npm test
-npm run build
-npm run preview
-npm run test:browser
+node --import tsx --test tests/repair.test.ts  # 单个测试文件
+npm run test:quiet                             # 全部单测，精简输出
+npm test                                       # 全部单测，逐条输出
+npm run build                                  # 类型检查并构建游戏和手册
+npm run test:browser -- repair buildQueue      # 只回归维修和建造队列
+npm run test:browser                           # 全部浏览器场景
 ```
 
-浏览器回归测试需要本机安装 Google Chrome，并使用本机 4183 端口。它会重新构建，在 `/coding-rts/` 子路径启动预览，检查手动操作、分队、脚本、观战、结算和重新开局。
+浏览器回归需要本机 Google Chrome 和空闲端口 4183。命令会自动构建并在 `/coding-rts/` 子路径启动预览。可选场景有 `manual`、`editor`、`lobby`、`result`、`touch`、`production`、`buildQueue` 和 `repair`。手动体验构建产物可运行 `npm run preview`。
 
 团队仓库为 [LiRenTech/coding-rts](https://github.com/LiRenTech/coding-rts)。在仓库 Settings → Pages 中选择 GitHub Actions 作为发布来源。工作流 `.github/workflows/pages.yml` 会先测试再构建，发布 dist 目录，也可手动触发。默认项目页路径为 `https://lirentech.github.io/coding-rts/`，实际以团队的 Pages 配置为准。
 

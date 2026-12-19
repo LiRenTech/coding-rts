@@ -1,0 +1,112 @@
+.transport {
+  gap: 4px;
+}
+.clock,
+.speed,
+.funds b {
+  font: 700 1.2rem Rajdhani;
+  font-variant-numeric: tabular-nums;
+}
+.clock {
+  gap: 8px;
+  margin-right: 9px;
+}
+.clock svg {
+  color: var(--lime);
+}
+.speed {
+  color: #cbd3db;
+  padding: 0 10px;
+  height: 31px;
+  border-radius: 6px;
+  font-size: 1.04rem;
+}
+.transport .icon svg {
+  width: 16px;
+}
+header:has(.strength) {
+  height: var(--match-height);
+  padding-bottom: 31px;
+}
+.strength {
+  position: absolute;
+  inset: auto 26px 9px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.strength-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ced9e4;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.strength-title svg {
+  color: var(--lime);
+  transform: skewX(-13deg);
+}
+.strength-track {
+  flex: 1;
+  display: flex;
+  position: relative;
+  height: 22px;
+  transform: skewX(-18deg);
+  background: #222d3a;
+  box-shadow:
+    0 0 0 2px #090e14,
+    0 0 0 3px #39424e;
+}
+.strength-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, #0c172566 1px, transparent 1px) bottom left / 5% 4px repeat-x;
+  box-shadow:
+    inset 0 1px #fff6,
+    inset 0 -2px #0002;
+}
+.strength-segment {
+  flex: 0 0 0;
+  min-width: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  background-image:
+    linear-gradient(#fff3, transparent 65%, #06172e20),
+    repeating-linear-gradient(115deg, transparent 0 5px, #ffffff12 5px 7px);
+  box-shadow:
+    inset 1px 0 #0e141b,
+    inset -1px 0 #0e141b;
+}
+.strength-segment[aria-hidden='true'] {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .strength-track[data-animate='true'] .strength-segment {
+    transition:
+      flex-grow 0.5s cubic-bezier(0.2, 0.75, 0.25, 1),
+      visibility 0.5s;
+  }
+}
+.strength-segment span {
+  display: block;
+  padding: 0 4px;
+  transform: skewX(18deg);
+  color: #081322;
+  font:
+    700 0.93rem/22px Rajdhani,
+    sans-serif;
+  text-align: center;
+  text-shadow: 0 1px #ffffff38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (width < 24px) {
+  .strength-segment span {
+    display: none;
+  }
+}

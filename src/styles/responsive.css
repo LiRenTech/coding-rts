@@ -1,0 +1,375 @@
+@media (max-height: 820px) {
+  :root {
+    --match-height: 79px;
+  }
+  header {
+    height: 58px;
+  }
+  .side-body {
+    padding-top: 20px;
+    padding-bottom: 16px;
+  }
+  .side-title {
+    margin-bottom: 14px;
+  }
+  .roster {
+    margin-top: 20px;
+    padding-top: 17px;
+  }
+  .roster-bar {
+    margin-bottom: 14px;
+  }
+  .slot {
+    min-height: 54px;
+  }
+  .scripts {
+    margin-top: 16px;
+  }
+  .side-footer {
+    padding-top: 12px;
+    padding-bottom: 20px;
+  }
+  .objective {
+    margin-bottom: 12px;
+  }
+}
+@media (max-height: 720px) {
+  .side-body {
+    padding-top: 14px;
+  }
+  .roster {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+  .mode button {
+    height: 35px;
+  }
+  .slot {
+    min-height: 49px;
+  }
+  .roster-bar {
+    margin-bottom: 10px;
+  }
+  .team-help {
+    margin-top: 9px;
+  }
+  .side-footer {
+    padding: 8px var(--pad) 14px;
+  }
+  .start {
+    height: 45px;
+  }
+}
+@media (max-width: 1000px) {
+  .sidebar {
+    --sidebar-width: 322px;
+    --pad: 16px;
+  }
+  .slot-grid {
+    gap: 8px;
+  }
+  .hint {
+    display: none;
+  }
+  header {
+    padding: 0 14px;
+  }
+  .strength {
+    inset-inline: 16px;
+  }
+  .brand {
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.62rem;
+  }
+  .brand img {
+    width: 28px;
+  }
+  .soldier {
+    width: 29px;
+  }
+  .identity {
+    gap: 6px;
+  }
+  nav .guide span {
+    display: none;
+  }
+  nav i {
+    margin: 0 3px;
+  }
+}
+@media (max-width: 760px), (max-width: 1150px) and (max-aspect-ratio: 11/10) {
+  :root {
+    --match-height: 74px;
+  }
+  .app {
+    overflow: auto;
+  }
+  .layout {
+    display: block;
+  }
+  .sidebar {
+    width: 100%;
+    border: none;
+    min-height: 0;
+    transition: none;
+  }
+  .sidebar[inert] {
+    display: none;
+    margin-right: 0;
+  }
+  .layout:has(.sidebar[inert]) .battlefield {
+    height: 100%;
+  }
+  .sidebar-toggle {
+    top: auto;
+    bottom: 0;
+    right: 50%;
+    translate: 50% 0;
+    width: 64px;
+    height: 34px;
+    border-right: 1px solid #d9e6ff35;
+    border-bottom: 0;
+    border-radius: 9px 9px 0 0;
+  }
+  .sidebar-toggle svg {
+    rotate: 90deg;
+  }
+  .side-body {
+    overflow: visible;
+  }
+  .battlefield {
+    height: clamp(290px, 74vw, 57dvh);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-shadow: 0 1px 10px #0004;
+  }
+  header {
+    height: 52px;
+    gap: 5px;
+  }
+  header:has(.strength) {
+    padding-bottom: 27px;
+  }
+  .strength {
+    bottom: 7px;
+    gap: 9px;
+  }
+  .strength-track {
+    height: 19px;
+  }
+  .strength-title span {
+    display: none;
+  }
+  .strength-segment span {
+    font-size: 0.8rem;
+    line-height: 19px;
+    padding: 0 3px;
+  }
+  .brand img {
+    width: 25px;
+  }
+  .brand h1 {
+    font-size: 1.4rem;
+  }
+  .volume input {
+    width: 72px;
+    margin: 0;
+  }
+  .volume span {
+    display: none;
+  }
+  .volume input:focus-visible + span,
+  .volume input:active + span {
+    display: block;
+    position: absolute;
+    right: 10px;
+    top: 100%;
+    z-index: 1;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--box);
+    text-align: center;
+    pointer-events: none;
+  }
+  .seed-bar {
+    top: 9px;
+    left: 9px;
+    height: 36px;
+    padding: 0 9px;
+    gap: 6px;
+  }
+  .seed-bar button {
+    font-size: 0.81rem;
+  }
+  .seed-bar > svg {
+    display: none;
+  }
+  .zoom {
+    bottom: 8px;
+    left: 9px;
+    height: 34px;
+  }
+  .zoom button {
+    width: 29px;
+  }
+  .zoom b {
+    min-width: 41px;
+  }
+  .side-title {
+    margin-bottom: 12px;
+  }
+  .roster {
+    margin-top: 16px;
+    padding-top: 15px;
+  }
+  .side-body {
+    padding: 17px 19px;
+  }
+  .side-footer {
+    padding: 12px 19px 22px;
+  }
+  .toast {
+    bottom: 55px;
+  }
+  .transport {
+    gap: 0;
+  }
+  .speed {
+    padding: 0 6px;
+  }
+  header:has(.transport) .brand h1,
+  header:has(.transport) nav i,
+  header:has(.transport) nav .fullscreen {
+    display: none;
+  }
+  .clock {
+    margin-right: 5px;
+  }
+  .transport .icon {
+    width: 28px;
+  }
+  .match .item {
+    justify-content: center;
+  }
+  .slot {
+    min-height: 53px;
+  }
+}
+@media (max-width: 480px) {
+  header {
+    padding-inline: 8px;
+  }
+  nav {
+    gap: 2px;
+  }
+  .volume input {
+    width: clamp(54px, 18vw, 78px);
+  }
+  .brand:has(+ .transport) {
+    display: none;
+  }
+  .transport .clock {
+    font-size: 1rem;
+  }
+  .clock svg {
+    display: none;
+  }
+  .dialog-title {
+    padding: 0 14px;
+  }
+}
+@media (max-width: 760px), (max-width: 1150px) and (max-aspect-ratio: 11/10) {
+  .battlefield {
+    height: clamp(260px, calc(75vw + 42px), 57dvh);
+    background: #141e2a;
+  }
+  .stage {
+    top: 42px;
+    height: calc(100% - 42px);
+  }
+  .seed-bar,
+  .zoom {
+    top: 3px;
+    bottom: auto;
+    height: 36px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .seed-bar {
+    left: 3px;
+  }
+  .zoom {
+    left: auto;
+    right: 5px;
+  }
+  .zoom button {
+    width: 27px;
+  }
+  .zoom i {
+    margin: 0 1px;
+  }
+  .seed-bar > svg {
+    display: none;
+  }
+  .seed-bar form input {
+    width: 93px;
+  }
+  .seed-bar .dice {
+    width: 32px;
+  }
+  .dice span {
+    display: none;
+  }
+  .battlefield:after {
+    top: 42px;
+  }
+  .app {
+    scrollbar-width: thin;
+  }
+  .app:has(.transport) header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .app:has(.transport) .battlefield {
+    top: var(--match-height);
+  }
+}
+@media (max-width: 420px) {
+  header {
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  nav i {
+    display: none;
+  }
+  .speed {
+    padding-inline: 3px;
+  }
+  .transport .icon,
+  nav .guide,
+  nav .icon {
+    width: 28px;
+  }
+}
+@media (max-width: 365px) {
+  .brand h1 {
+    font-size: 1.12rem;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .seed span {
+    display: none;
+  }
+  .seed-bar {
+    gap: 2px;
+  }
+  .zoom button {
+    width: 24px;
+  }
+}

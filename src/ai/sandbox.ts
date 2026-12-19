@@ -19,7 +19,7 @@ const scriptDefs = Object.fromEntries(
   ]),
 )
 
-export async function sandbox(source: string, wasmLocation?: string) {
+export async function sandbox(source: string, wasmLocation?: string, now = () => performance.now()) {
   const mod = await newQuickJSWASMModule(
     wasmLocation ? newVariant(RELEASE_SYNC, { wasmLocation }) : RELEASE_SYNC,
   )
@@ -27,7 +27,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
   vm.runtime.setMemoryLimit(scriptLimits.memoryMiB * 1024 * 1024)
   vm.runtime.setMaxStackSize(scriptLimits.stackKiB * 1024)
   let until = 0
-  vm.runtime.setInterruptHandler(() => performance.now() > until)
+  vm.runtime.setInterruptHandler(() => now() > until)
   function unwrap(result: ReturnType<QuickJSContext['evalCode']>) {
     if (result.error) {
       const error = new Error('脚本异常')
@@ -40,7 +40,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
       } finally {
         result.error.dispose()
       }
-      if (performance.now() > until) error.message = '代码运行超时'
+      if (now() > until) error.message = '代码运行超时'
       throw error
     }
     return result.value
@@ -50,7 +50,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
   let invoke: QuickJSHandle
   try {
     if (source.length > scriptLimits.sourceLength) throw new Error('脚本过长')
-    until = performance.now() + scriptLimits.milliseconds
+    until = now() + scriptLimits.milliseconds
     unwrap(
       vm.evalCode(
         source + '\n;if (typeof onTick !== "function") throw Error("请定义 onTick 函数")',
@@ -142,7 +142,7 @@ export async function sandbox(source: string, wasmLocation?: string) {
       let raw: string
       try {
         active = { engine, me }
-        until = performance.now() + scriptLimits.milliseconds
+        until = now() + scriptLimits.milliseconds
         const output = unwrap(vm.callFunction(invoke, vm.undefined, input, canBuild))
         try {
           raw = vm.getString(output)

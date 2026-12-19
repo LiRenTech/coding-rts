@@ -1,7 +1,7 @@
 import { angularDelta } from '../game/angles'
 import type { Entity } from '../game/model'
 import { chassisHalfSize, spriteScale, TRACK_PITCH } from './art'
-import { S } from './ground'
+import { S } from './drawing'
 
 const phase = (distance: number) => ((Math.round(distance) % TRACK_PITCH) + TRACK_PITCH) % TRACK_PITCH
 

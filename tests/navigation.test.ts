@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defs, type Kind } from '../src/game/catalog'
-import { Engine } from '../src/game/engine'
+import { TestEngine } from './fixtures'
 import { TICKS_PER_SECOND, Tile, canEnter, cell, distance, idx } from '../src/game/model'
 import { pathsFor } from '../src/game/pathfinding'
 import { createEntity } from '../src/game/scenario'
 
 function squad(kind: Kind, count: number, seed = 20) {
-  const game = new Engine({
-    seed,
-    watch: false,
-    slots: [0, 1, 2].map((team) => ({ name: '', team, color: team, controller: 'medium', code: '' })),
-  })
   const units = Array.from({ length: count }, (_, i) =>
     createEntity(i + 1, 0, kind, {
       x: 20.5 - (i % 3) * 1.5,
@@ -20,7 +15,14 @@ function squad(kind: Kind, count: number, seed = 20) {
   )
   const target = createEntity(20, 1, 'factory', { x: 120.5, y: 70.5 })
   target.hp = 100000 // Keep a stationary target alive until the last aircraft has fired.
-  game.state.entities = [...units, target, createEntity(21, 1, 'factory', { x: 200.5, y: 100.5 })]
+  const game = new TestEngine(
+    {
+      seed,
+      watch: false,
+      slots: [0, 1, 2].map((team) => ({ name: '', team, color: team, controller: 'medium', code: '' })),
+    },
+    [...units, target, createEntity(21, 1, 'factory', { x: 200.5, y: 100.5 })],
+  )
   return { game, units, target, ids: units.map((u) => u.id) }
 }
 
@@ -123,7 +125,7 @@ test('bomb planes hover through multiple drops, then only manual planes seek the
     const sub = createEntity(13, 1, 'sub', { x: target.x + 7, y: target.y })
     const ship = createEntity(12, 1, 'builderShip', { x: target.x + 4, y: target.y })
     const far = createEntity(11, 1, 'mine', { x: sub.x + 12, y: target.y })
-    game.state.entities.push(sub, ship, far)
+    game.include(sub, ship, far)
     game.order(0, { type: 'attack', ids, target: target.id })
     for (let tick = 0; tick < 35; tick++) game.step()
     assert.equal(target.hp, defs.bombPlane.damage)
@@ -150,7 +152,7 @@ test('manual bombers resume an advance after a bombing run unless redirected', (
     Object.assign(target, { x: plane.x + 5, y: plane.y, hp: 1 })
     const nearby = createEntity(12, 1, 'mine', { x: target.x, y: target.y + 6 })
     nearby.hp = 1
-    game.state.entities.push(nearby)
+    game.include(nearby)
     const goal = { x: plane.x + 24, y: plane.y }
     const retreat = { x: plane.x - 8, y: plane.y }
     game.order(0, { type: 'advance', ids, ...goal })

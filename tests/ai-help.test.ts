@@ -5,6 +5,7 @@ import { commands } from '../src/ai/reference'
 import { mineExample, sample } from '../src/ai/sample'
 import { sandbox } from '../src/ai/sandbox'
 import { defs, production } from '../src/game/catalog'
+import { STARTING_GOLD } from '../src/game/rules'
 import { TICKS_PER_SECOND } from '../src/game/model'
 import { Engine } from '../src/game/engine'
 import { newSlot } from '../src/ui/settings'
@@ -12,6 +13,7 @@ import { newSlot } from '../src/ui/settings'
 test('the copy-ready prompt includes the live catalogue, production rules and both train forms', () => {
   const prompt = promptFor('  ')
   assert.ok(prompt.includes(defaultStrategy))
+  assert.ok(prompt.includes(`开局有 ${STARTING_GOLD} 金币`))
   assert.match(prompt, /state.canBuild\(id, kind, x, y\)/)
   assert.match(prompt, /大本营，不能增建，被摧毁后也不能重建/)
   assert.match(prompt, /玩家失去大本营、所有陆海空工厂和全部可移动单位后才会被淘汰/)

@@ -1,4 +1,4 @@
-import { canvas } from './ground'
+import { canvas } from './drawing'
 
 // Pixel clusters with distinct lighting on the burning and cooling faces.
 // Draw at native resolution once, then reuse across all the plumes.

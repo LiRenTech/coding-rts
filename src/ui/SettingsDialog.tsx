@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, ArrowRight, MousePointer2, RotateCcw, Settings, X } from 'lucide-react'
 import { portrait } from '../render/art'
 import { defaultSelection, type SelectionRules } from '../render/selection'
-import { Modal } from './Dialogs'
+import { Modal } from './Modal'
 
 export function SettingsDialog({
   rules,

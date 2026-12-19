@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
 import { defaultStrategy, promptFor } from '../ai/prompt'
 import { CopyButton } from './CopyButton'
-import { Modal } from './Dialogs'
+import { Modal } from './Modal'
 
 export function PromptDialog({ close, replace }: { close: () => void; replace: () => void }) {
   const [strategy, setStrategy] = useState('')

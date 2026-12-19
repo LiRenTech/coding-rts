@@ -1,11 +1,16 @@
 import { building, buildingHalfSize, defs, type Kind, type Layer } from './catalog'
+import { TICKS_PER_SECOND } from './rules'
 
-export const TICKS_PER_SECOND = 10
-export const TICK_MS = 1000 / TICKS_PER_SECOND
-export const QUEUE_LIMIT = 15
-export const CAP = 65
-export const HQ_PROTECTION_RADIUS = defs.hq.range
-export const BUILD_RANGE = 6
+// Keep the existing imports working while the rule definitions live in one place.
+export {
+  TICKS_PER_SECOND,
+  TICK_MS,
+  QUEUE_LIMIT,
+  CAP,
+  HQ_PROTECTION_RADIUS,
+  BUILD_RANGE,
+  trainableCount,
+} from './rules'
 export const W = 224,
   H = 168
 export const colors = [
@@ -83,11 +88,6 @@ export type Entity = Point & {
   queue: Kind[]
   work: number
 }
-// The production preview and the simulation use the same population and cost limits.
-export function trainableCount(kind: Kind, slots: number, gold: number, populationLeft: number) {
-  return Math.max(0, Math.min(slots, Math.floor(gold / defs[kind].cost), populationLeft))
-}
-
 export function buildProgress(entity: Entity) {
   const total = defs[entity.kind].seconds * TICKS_PER_SECOND
   return entity.buildRemaining ? (total - entity.buildRemaining) / total : 1

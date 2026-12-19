@@ -1,6 +1,6 @@
 import { Tile, W, type Terrain } from '../game/model'
 import { stream } from '../game/random'
-import type { Ctx } from './ground'
+import type { Ctx } from './drawing'
 import { SHADOW } from './lighting'
 
 // Never join the last column to the first column of the next row.

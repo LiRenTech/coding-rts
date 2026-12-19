@@ -1,3 +1,5 @@
+import { STARTING_GOLD } from '../src/game/rules'
+import { TestEngine } from './fixtures'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sandbox } from '../src/ai/sandbox'
@@ -32,14 +34,14 @@ function duel(first: Controller, second: Controller) {
 
 test('strong AI responds to enemy aircraft while ignoring nearby allies', async (t) => {
   for (const owner of [1, 2]) {
-    const engine = new Engine({
+    const engine = new TestEngine({
       seed: 427681,
       watch: true,
       slots: [0, 1, 0].map((team) => ({ name: '', color: team, team, controller: 'strong', code: '' })),
     })
     const { entities, players } = engine.state
     const pos = engine.map.starts[owner === 1 ? 1 : 0]
-    for (const id of [101, 102]) entities.push(createEntity(id, owner, 'heli', pos))
+    for (const id of [101, 102]) engine.include(createEntity(id, owner, 'heli', pos))
     const step = await loadBots(t, engine)
     step(0)
     assert.equal(
@@ -47,7 +49,7 @@ test('strong AI responds to enemy aircraft while ignoring nearby allies', async 
       owner === 1,
     )
     const spent = owner === 1 ? defs.aa.cost + defs.heavy.cost : defs.mine.cost + defs.tank.cost
-    assert.equal(players[0].gold, 480 - spent)
+    assert.equal(players[0].gold, STARTING_GOLD - spent)
   }
 })
 
@@ -190,7 +192,7 @@ test('sample script runs, cannot access network and cannot block another AI', as
   assert.throws(() => b.step(engine, 1), /超时|interrupted/)
   b.close()
   a.step(engine, 0)
-  assert.equal(engine.state.players[0].gold, 390)
+  assert.equal(engine.state.players[0].gold, STARTING_GOLD - defs.tank.cost)
   a.close()
   await assert.rejects(sandbox('fetch("https://example.org")'), /fetch/)
 })
@@ -215,7 +217,7 @@ test('scripts cannot bypass builder ownership, type or reachability by submittin
   }`)
   t.after(() => bot.close())
   bot.step(engine, 0)
-  assert.equal(engine.state.players[0].gold, 480)
+  assert.equal(engine.state.players[0].gold, STARTING_GOLD)
   assert.deepEqual(engine.state.clearedSites, [])
 })
 
@@ -343,6 +345,8 @@ test('script queries match the live construction rules and expose only own desti
   const e = duel('custom', 'medium')
   const unit = e.state.entities.find((u) => u.p === 0 && u.kind === 'tank')!
   e.order(0, { type: 'move', ids: [unit.id], x: unit.x + 6, y: unit.y })
+  const cost = defs.mine.cost
+  const balance = e.state.players[0].gold
   const bot = await sandbox(`
     function onTick({units, enemies, canBuild, defs}) {
       const {id, x, y} = units.find(u => u.kind === 'builder')
@@ -354,15 +358,15 @@ test('script queries match the live construction rules and expose only own desti
           canBuild(id, 'mine', -1, y) || canBuild(id, 'mine', NaN, y) ||
           !canBuild(id, 'mine', x+7, y) || canBuild('mine', x+5, y) ||
           canBuild() || !canBuild(id, 'mine', x+5, y)) throw Error('invalid placement')
-      if (defs.tank.layer !== 'land' || defs.mine.cost !== 320) throw Error('catalog mismatch')
+      if (defs.tank.layer !== 'land' || defs.mine.cost !== ${defs.mine.cost}) throw Error('catalog mismatch')
       defs.mine.cost = 0
       return [{type: 'build', id, kind: 'mine', x: x+5, y}]
     }
   `)
   t.after(() => bot.close())
   bot.step(e, 0)
-  assert.equal(e.state.players[0].gold, 160)
-  assert.equal(defs.mine.cost, 320)
+  assert.equal(e.state.players[0].gold, balance - cost)
+  assert.equal(defs.mine.cost, cost)
   const check = await sandbox(`function onTick({ units, canBuild }) {
     const {id,x,y,buildTarget} = units.find(u => u.kind === 'builder')
     const site = units.find(u => u.buildRemaining)

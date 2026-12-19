@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildingRow, planRow } from '../src/game/construction'
 import { Engine } from '../src/game/engine'
+import { builder, advanceTicks } from './fixtures'
 import { defs } from '../src/game/catalog'
 import { idx, Tile, TICKS_PER_SECOND } from '../src/game/model'
 
@@ -12,7 +13,7 @@ function setup() {
     slots: [0, 1].map((team) => ({ controller: 'medium', name: '', color: team, team, code: '' })),
   })
   game.map.tiles.fill(Tile.Land)
-  const worker = game.state.entities.find((u) => !u.p && u.kind === 'builder')!
+  const worker = builder(game)
   Object.assign(worker, { x: 90.5, y: 76.5 })
   const player = game.state.players[0]
   player.gold = 3000
@@ -25,9 +26,7 @@ function setup() {
     end: { x: 98, y: 80 },
   } as const
   const queue = () => game.snapshot().buildQueues[worker.id] ?? []
-  const advance = (ticks: number) => {
-    for (let i = 0; i < ticks; i++) game.step()
-  }
+  const advance = (ticks: number) => advanceTicks(game, ticks)
   return { game, worker, player, row, queue, advance }
 }
 

@@ -8,8 +8,9 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "tsx --test tests/*.test.ts",
-    "test:browser": "npm run build && node tests/browser.mjs",
+    "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts",
+    "test:quiet": "node --import tsx --test --test-concurrency=2 --test-reporter=dot tests/*.test.ts",
+    "test:browser": "npm run build && node --import tsx tests/browser.mjs",
     "format": "prettier --write src tests vite.config.ts"
   },
   "dependencies": {

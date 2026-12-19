@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { canAttack, defs, type Kind } from '../src/game/catalog'
-import { Engine } from '../src/game/engine'
+import { TestEngine } from './fixtures'
 import { HQ_PROTECTION_RADIUS, type Attacker, type Projectile, type State } from '../src/game/model'
 import { advance, BOMB_FALL_TICKS, launch, profiles } from '../src/game/projectiles'
 import { createEntity } from '../src/game/scenario'
@@ -22,12 +22,16 @@ function unit(id: number, kind: Kind, x: number, y = 10, p = 1) {
   return createEntity(id, p, kind, { x, y })
 }
 function arena(kind: Attacker, targetKind: Kind = 'mine') {
-  const engine = new Engine(config)
   const source = unit(4, kind, 10, 10, 0)
   source.aim = 0
   const target = unit(10, targetKind, 15.5)
   // Keep the duel active even when the only combatants are defenses or mines.
-  engine.state.entities = [source, target, unit(1, 'factory', 100, 100, 0), unit(8, 'factory', 120, 100)]
+  const engine = new TestEngine(config, [
+    source,
+    target,
+    unit(1, 'factory', 100, 100, 0),
+    unit(8, 'factory', 120, 100),
+  ])
   return { engine, source, target }
 }
 function finish(p: Projectile, st: State) {
@@ -88,7 +92,7 @@ test('protected units cannot be ordered as targets, block rounds or take inciden
   ] as const) {
     const { engine, source, target } = arena('cruiser', victim)
     const immune = unit(9, protectedKind, target.x - 0.85)
-    engine.state.entities.push(immune)
+    engine.include(immune)
     engine.order(0, { type: 'attack', ids: [source.id], target: immune.id })
     assert.equal(engine.snapshot().goals[source.id], undefined)
     engine.step()
@@ -107,7 +111,7 @@ test('mobile AA tracks moving aircraft and splashes only nearby enemy air units'
   const wing = unit(11, 'heli', target.x + 1, target.y)
   const ally = unit(12, 'heli', target.x, target.y, 2)
   const ground = unit(13, 'tank', target.x, target.y)
-  engine.state.entities.push(wing, ally, ground)
+  engine.include(wing, ally, ground)
   finish(rocket, engine.state)
   assert.equal(rocket.dest.y, target.y)
   assert.equal(target.hp, defs.jet.hp - defs.aaTank.damage)
@@ -121,7 +125,7 @@ test('artillery fires over a screen and trades speed and armor for range and spl
   target.x = source.x + defs.artillery.range
   const screen = unit(11, 'tank', source.x + 5)
   const neighbor = unit(12, 'heavy', target.x + 1.5)
-  engine.state.entities.push(screen, neighbor)
+  engine.include(screen, neighbor)
   const shell = launch(1, 0, source, target, 0, 0)
   finish(shell, engine.state)
   assert.equal(screen.hp, defs.tank.hp)
@@ -135,7 +139,7 @@ test('HQ locks onto enemy centres exactly within its construction exclusion circ
   for (const kind of ['tank', 'heli', 'ship', 'mine'] as const) {
     const { engine, source, target } = arena('hq', kind)
     const ally = unit(13, 'mine', source.x + 4, source.y, 2)
-    engine.state.entities.push(ally)
+    engine.include(ally)
     target.x = source.x + HQ_PROTECTION_RADIUS + 0.01
     engine.step()
     assert.equal(engine.snapshot().goals[source.id], undefined, kind)
@@ -154,7 +158,7 @@ test('HQ locks onto enemy centres exactly within its construction exclusion circ
 test('HQ rotates only its top and fires one single-target shot per cooldown', () => {
   const { engine, source, target } = arena('hq')
   const neighbor = unit(9, 'mine', target.x, target.y + 1.4)
-  engine.state.entities.push(neighbor)
+  engine.include(neighbor)
   source.aim = -Math.PI / 2
   const heading = source.angle
   for (let tick = 0; tick < 10 && !engine.state.projectiles.length; tick++) engine.step()
@@ -233,7 +237,7 @@ test('a direct round stops at the first enemy along its segment, ignoring allies
   const first = unit(22, 'tank', 12.95),
     last = unit(23, 'tank', 13.96)
   const p = launch(1, 0, source, target, 0, 0)
-  engine.state.entities.push(last, air, ally, first)
+  engine.include(last, air, ally, first)
   assert.ok(advance(p, engine.state, config))
   assert.ok(p.x < first.x)
   assert.equal(first.hp, defs.tank.hp - p.damage)
@@ -263,7 +267,7 @@ test('an arcing shot clears the front line and splashes only eligible enemies at
   const outside = unit(24, 'tank', 23.5),
     ally = unit(25, 'tank', 21, 10, 2),
     air = unit(26, 'heli', 21)
-  engine.state.entities.push(front, center, near, far, outside, ally, air)
+  engine.include(front, center, near, far, outside, ally, air)
   assert.equal(advance(p, engine.state, config), false)
   assert.equal(center.hp, defs.tank.hp)
   finish(p, engine.state)
@@ -296,7 +300,7 @@ test('lost targets leave a final destination and sea mines ignore non-naval enti
   const p = launch(1, 0, source, target, 0, 0)
   target.y = 11
   const mine = unit(27, 'mine', 14)
-  engine.state.entities.push(mine)
+  engine.include(mine)
   assert.ok(!advance(p, engine.state, config))
   target.hp = 0
   target.y = 16

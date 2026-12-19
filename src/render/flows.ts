@@ -1,7 +1,7 @@
 import { Container, Sprite, Texture } from 'pixi.js'
 import { rng } from '../game/random'
 import type { Viewport } from './camera'
-import { canvas, rect, S } from './ground'
+import { canvas, rect, S } from './drawing'
 import type { Cascade } from './mountains'
 import { billow, stamp } from './smoke'
 

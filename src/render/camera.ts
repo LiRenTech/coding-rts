@@ -1,5 +1,5 @@
 import { W, H, clamp, type Point } from '../game/model'
-import { S } from './ground'
+import { S } from './drawing'
 export const MAX_ZOOM = 5
 const PAN_SPEED = 800 // CSS pixels per second
 const PAN_TIME = 0.08 // seconds

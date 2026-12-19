@@ -1,3 +1,4 @@
+import { STARTING_GOLD, STARTING_TANK_OFFSETS } from '../game/rules'
 import { defs, production } from '../game/catalog'
 import {
   factories,
@@ -40,7 +41,7 @@ export function promptFor(strategy: string) {
 ${strategy.trim() || defaultStrategy}
 
 脚本入口
-在全局定义同步函数 function onTick(state) { ... }。游戏从第 0 秒开始，每个游戏秒自动调用一次。每次返回一个由指令对象组成的数组，无事可做时返回 []。不要自己调用 onTick。state 是当次快照，直接修改它不会改变游戏。不要假设自己是 P1，不要写死实体 ID 或出生坐标。开局有 480 金币、一座大本营、一座金矿、一座陆军工厂、3 辆小坦克和 1 名建造者。
+在全局定义同步函数 function onTick(state) { ... }。游戏从第 0 秒开始，每个游戏秒自动调用一次。每次返回一个由指令对象组成的数组，无事可做时返回 []。不要自己调用 onTick。state 是当次快照，直接修改它不会改变游戏。不要假设自己是 P1，不要写死实体 ID 或出生坐标。开局有 ${STARTING_GOLD} 金币、一座大本营、一座金矿、一座陆军工厂、${STARTING_TANK_OFFSETS.length} 辆小坦克和 1 名建造者。
 
 state 仅有以下成员
 ${fields(stateFields)}

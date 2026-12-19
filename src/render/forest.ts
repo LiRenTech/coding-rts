@@ -4,7 +4,8 @@ import { buildingCenter, clamp, idx, TICKS_PER_SECOND, W, type Point, type State
 import { stream } from '../game/random'
 import { chassisHalfSize, spriteScale } from './art'
 import type { Viewport } from './camera'
-import { canvas, OVERVIEW_PITCH, S, treeBrush } from './ground'
+import { canvas, S } from './drawing'
+import { OVERVIEW_PITCH, treeBrush } from './ground'
 import { treeSize, type Tree } from './trees'
 import { billow, dustCloud, stamp } from './smoke'
 

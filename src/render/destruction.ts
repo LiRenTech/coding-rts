@@ -5,7 +5,7 @@ import { stream } from '../game/random'
 import { art, spriteScale } from './art'
 import type { Viewport } from './camera'
 import { CELL, fracture, fragmentPose } from './fragments'
-import { canvas, S } from './ground'
+import { canvas, S } from './drawing'
 import { billow, dustCloud, stamp } from './smoke'
 
 type Pen = CanvasRenderingContext2D

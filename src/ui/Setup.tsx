@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal } from './Dialogs'
+import { Modal } from './Modal'
 import {
   Check,
   X,

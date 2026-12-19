@@ -2,7 +2,7 @@ import { buildingHalfSize, type Kind } from '../game/catalog'
 import { clamp, type Entity, type Point } from '../game/model'
 import { spriteScale } from './art'
 import type { Viewport } from './camera'
-import { S } from './ground'
+import { S } from './drawing'
 
 export function constructionLink(worker: Point, kind: Kind, angle: number, site: Entity) {
   // Native sprite coordinates of the hammer head and the tip of the ship's jib.
